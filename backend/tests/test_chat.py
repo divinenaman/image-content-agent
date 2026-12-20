@@ -41,9 +41,9 @@ def test_the_agent_proposes_a_design_and_starts_nothing(ws, monkeypatch):
         names = {t["function"]["name"] for t in tools}
         assert "propose_design" in names and "generate" not in names
         out = dispatch("propose_design", {"brief": "summer streak flyer", "ratio": "4:5", "variants": 3})
-        return f"Check and approve. ({out})"
+        return f"Check and approve. ({out})", []
 
-    monkeypatch.setattr(llm, "chat_agent", agent)
+    monkeypatch.setattr(llm, "run_agent", agent)
     boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("nothing may start before approval"))
     chat.reply("duo", c["id"], {"create": boom, "plan": boom, "run": boom, "edit": boom})
     msgs = chat.load_chat("duo", c["id"])["messages"]
@@ -72,7 +72,7 @@ def test_edit_needs_a_finished_design(ws, monkeypatch):
 def test_the_model_being_down_still_gets_an_answer(ws, monkeypatch):
     c = chat.create_chat("duo")
     chat.post("duo", c["id"], "user", "hi")
-    monkeypatch.setattr(llm, "chat_agent", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("503")))
+    monkeypatch.setattr(llm, "run_agent", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("503")))
     chat.reply("duo", c["id"], {})
     assert "couldn't reach the model" in chat.load_chat("duo", c["id"])["messages"][-1]["text"]
 
@@ -92,6 +92,16 @@ def test_variant_slots_fill_in_as_each_step_lands(ws):
     assert st["final"] == "" and st["status"] == "composing"
     done = Variant(id="job_9_v1", status="done", image=str(folder / "job_9_v1_design.png"))
     assert chat.variant_progress(folder, "job_9_v1", done)["final"].endswith("job_9_v1_design.png")
+
+
+def test_the_variant_card_carries_the_prompt_the_painter_got(ws):
+    folder = ws / "job"
+    folder.mkdir()
+    painting = Variant(id="job_9_v1", status="composing", fill_prompt="A cup of espresso.\nNO TEXT.")
+    assert chat.variant_progress(folder, "job_9_v1", painting)["fill_prompt"] == "A cup of espresso.\nNO TEXT."
+    done = Variant(id="job_9_v1", status="done", image=png(folder / "d.png"), fill_prompt="A cup of espresso.")
+    assert chat.variant_progress(folder, "job_9_v1", done)["fill_prompt"] == "A cup of espresso."
+    assert "fill_prompt" not in chat.variant_progress(folder, "job_9_v1", Variant(id="job_9_v1", status="composing"))
 
 
 def test_a_run_shows_its_variant_cards_as_soon_as_concepts_are_planned(ws, monkeypatch):
@@ -137,7 +147,7 @@ def test_a_finished_edit_posts_the_refined_design(ws):
                      EditDraft(id="edit-1", parent="generated", instruction="bigger headline", status="done",
                                image=png(d / "p.png"), notes=["headline 64 → 80 px"])])
     store.save_job("duo", job)
-    chat.watch_edit("duo", c["id"], "job_9", 0)
+    chat.watch_edit("duo", c["id"], "job_9", "edit-1")
     m = chat.load_chat("duo", c["id"])["messages"][-1]
     assert m["step"] == "Refined" and m["text"] == "bigger headline" and m["editor"].endswith("/e/edit-1")
 

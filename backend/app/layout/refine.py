@@ -3,8 +3,13 @@
 After the background is painted, the design is rendered, a vision judge compares
 it with the creative plan and returns fixes (move, resize, drop) and recolours
 (a text's ink, a pill's or card's fill); they are applied and the design is
-rendered again, up to MAX_JUDGE_ROUNDS times. This is the only readability pass:
-no code recolours text or adds scrims behind the director's back.
+rendered again, up to MAX_JUDGE_ROUNDS times. Each text's contrast on the paint
+under it is measured in code and shown to the judge; when the judge is
+unavailable and the readability pass (compose/readable.py) is missing, code
+recolours an unreadable text (contrast < MIN_CONTRAST) itself, to the brand
+colour (or black or white) that reads best. The first review also flags the
+painting itself: painted lettering, and artefacts (blobs, spots, halo patches,
+a doubled asset); the caller repaints a flagged variant.
 
 The judge gets the whole plan (idea, insight, treatment, focal point, palette,
 copy, each asset's planned stage) plus the selected-assets sheet, so it knows
@@ -41,6 +46,7 @@ MIN_LOGO_SCALE = 0.25  # a logo planned as a giant hero may need to become a sig
 MARGIN = 0.03
 LAYOUT_FIRST_MAX_MOVE = 0.2
 # a locked copy unit may move when the fix clears what the painter put under it
+MIN_CONTRAST = 3.0  # without a judge, a text below this on its paint is recoloured in code
 CLEARS_SUBJECT = re.compile(r"\b(face|faces|person|people|subject|head|body|character|portrait|eyes)\b", re.I)
 
 JUDGE_SYSTEM = """You are a senior art director reviewing a finished social post: a painted background
@@ -69,16 +75,28 @@ canvas, even if the plan says so); units never overlap; copy keeps its size; uni
 move; art scales 0.5..1.5, the logo 0.25..1.5. When the painting has no room for a piece where the plan put
 it, find the best real spot or shrink it; drop art only when it has no believable place at all.
 
+Also inspect the painting itself, on the second image (the painting alone, before any unit was placed; when
+it is missing, judge the painting around the units), never the placed units: text you see on the first image
+that is a unit above (even small or rotated) is real copy, not painted lettering.
+- lettering: any painted letters, numbers, words, signs, labels or sign-like marks anywhere in the painting
+  (the real copy is placed on top; painted text is a defect even when it is garbled or tiny);
+- artefacts: blobs, spots, smudges, halo or glow patches, blotchy light or dark patches, or a doubled copy of
+  a placed asset (a second painted logo, character or object that repeats a unit).
+
 Return JSON only:
 {"ok": <true when nothing needs fixing>,
+ "lettering": <true when the painting has any painted lettering or sign-like marks>,
+ "artefacts": <true when the painting has blobs, spots, smudges, halo patches or a doubled asset>,
  "issues": ["<short>"],
  "fixes": [{"id": "<unit id>", "x": <new left 0..1>, "y": <new top 0..1>, "scale": <0.5..1.5, 1 = same>,
             "drop": <true to remove an art unit>, "why": "<short>"}],
- "recolor": [{"role": "<a role listed in the units>", "color": "<#hex ink, for text>",
+ "recolor": [{"piece": "<a piece id listed in the units, e.g. p3>", "role": "<a unit role, for the logo or art>",
+              "color": "<#hex ink, for text>",
               "fill": "<#hex, for a shape>", "colorway": "<one of the unit's colorways, for the logo or art>",
               "why": "<short>"}]}
 x and y are the unit's new TOP-LEFT corner after scaling. Only list units that change. Recolours are
-allowed on locked units too.{palette}"""
+allowed on locked units too. Each text piece shows its measured contrast on the paint under it (WCAG ratio:
+below 3 is hard to read, 4.5+ reads well); recolour a text by its piece id.{palette}"""
 
 
 def plan_context(brief: Brief) -> str:
@@ -127,7 +145,40 @@ def _is_copy_unit(uid: str) -> bool:
     return uid.startswith("copy")
 
 
-def _units_text(units: dict[str, list[Placement]], catalog: dict, locked: set[str]) -> str:
+def piece_id(i: int) -> str:
+    return f"p{i}"
+
+
+def contrast_of(bg_path: str | None, brief: Brief) -> list[float | None]:
+    """Per placement: its text's contrast on the painting (None when unknown)."""
+    from ..compose.backing import text_contrasts
+
+    if not bg_path or not Path(bg_path).exists():
+        return [None] * len(brief.placements)
+    try:
+        return text_contrasts(bg_path, brief.placements)
+    except (OSError, ValueError) as e:  # an unreadable painting: the judge looks for itself
+        log.warning("refine: contrast not measured (%s)", str(e)[:80])
+        return [None] * len(brief.placements)
+
+
+def _piece_row(q: Placement, ref: str, contrast: float | None) -> dict:
+    row = {"piece": ref, "role": q.role}
+    if q.kind == "text":
+        row["color"] = (q.style or {}).get("color")
+        if contrast is not None:
+            row["contrast"] = contrast
+    else:
+        row["fill"] = (q.style or {}).get("fill")
+    return row
+
+
+def _units_text(
+    units: dict[str, list[Placement]], catalog: dict, locked: set[str],
+    placements: list[Placement] | None = None, contrasts: list[float | None] | None = None,
+) -> str:
+    index = {id(p): i for i, p in enumerate(placements or [])}
+    contrasts = contrasts or []
     rows = []
     for uid, unit in units.items():
         d = _describe(uid, unit, catalog)
@@ -135,11 +186,13 @@ def _units_text(units: dict[str, list[Placement]], catalog: dict, locked: set[st
         d.update({"x": round(x, 3), "y": round(y, 3), "w": round(w, 3), "h": round(h, 3)})
         d.pop("planned_x", None)
         d.pop("planned_y", None)
-        pieces = [
-            {"role": q.role, **({"color": (q.style or {}).get("color")} if q.kind == "text"
-                                else {"fill": (q.style or {}).get("fill")})}
-            for q in unit if q.kind in ("text", "shape")
-        ]
+        pieces = []
+        for q in unit:
+            if q.kind not in ("text", "shape"):
+                continue
+            i = index.get(id(q))
+            c = contrasts[i] if i is not None and i < len(contrasts) else None
+            pieces.append(_piece_row(q, piece_id(i) if i is not None else q.role, c))
         if pieces:
             d["pieces"] = pieces
         img = next((q for q in unit if q.kind == "image"), None)
@@ -264,8 +317,20 @@ def _swap_colorway(brief: Brief, role: str, want: str, catalog: list, why: str) 
     return notes
 
 
+def _recolor_targets(brief: Brief, rc: dict) -> list[Placement]:
+    """The one piece a recolour names by id; by role (every piece of it) only
+    when the answer gives no usable piece id."""
+    m = re.fullmatch(r"p(\d+)", str(rc.get("piece") or "").strip())
+    if m and int(m.group(1)) < len(brief.placements):
+        p = brief.placements[int(m.group(1))]
+        return [p] if p.kind in ("text", "shape") else []
+    role = str(rc.get("role") or "")
+    return [p for p in brief.placements if p.role == role and p.kind in ("text", "shape")]
+
+
 def apply_recolors(brief: Brief, recolors: list, catalog: list | None = None) -> list[str]:
-    """A text's ink or a shape's fill (a real hex), or an image's colourway, by role."""
+    """A text's ink or a shape's fill (a real hex) by piece id (or role), or an
+    image's colourway by role."""
     notes: list[str] = []
     for rc in recolors or []:
         if not isinstance(rc, dict):
@@ -274,8 +339,8 @@ def apply_recolors(brief: Brief, recolors: list, catalog: list | None = None) ->
         if rc.get("colorway"):
             notes += _swap_colorway(brief, role, str(rc["colorway"]), catalog or [], str(rc.get("why") or "")[:60])
             continue
-        targets = [p for p in brief.placements if p.role == role and p.kind in ("text", "shape")]
-        for p in targets:
+        for p in _recolor_targets(brief, rc):
+            role = p.role
             key = "color" if p.kind == "text" else "fill"
             hexv = str(rc.get(key) or "").strip()
             if not _HEX.match(hexv) or (p.style or {}).get(key) == hexv:
@@ -324,8 +389,11 @@ def _name(uid: str, unit: list[Placement], catalog: dict | None) -> str:
 
 
 def judge(
-    preview: str, brief: Brief, catalog: dict, trajectory: str, sheet: str | None, refused: list[str] = ()
+    preview: str, brief: Brief, catalog: dict, trajectory: str, sheet: str | None, refused: list[str] = (),
+    bg_path: str | None = None,
 ) -> dict:
+    """The judge's answer. Raises (ValueError, RuntimeError) when there is no
+    usable answer: the caller logs the judge as unavailable, never approved."""
     from .. import llm
 
     units = review_units(brief.placements)
@@ -333,19 +401,64 @@ def judge(
     text = (
         f"The creative plan:\n{plan_context(brief)}\n\n"
         f"Units now on the canvas (x, y = top-left; w, h = size; all 0..1):\n"
-        f"{_units_text(units, catalog, locked)}"
+        f"{_units_text(units, catalog, locked, brief.placements, contrast_of(bg_path, brief))}"
     )
     if refused:
         text += "\n\nYour last fixes that were refused (propose a different fix for these):\n- " + "\n- ".join(refused)
     parts = [{"type": "text", "text": text}, llm.img_part(_gridded(preview))]
-    if sheet and Path(sheet).exists():
+    if bg_path and Path(bg_path).exists():  # lettering and artefacts are judged on the paint alone
+        parts += [{"type": "text", "text": "The painting alone, before the units were placed:"},
+                  llm.img_part(bg_path, detail="low")]
+    if sheet and Path(sheet).exists() and Path(sheet).stat().st_size:  # an old empty sheet is no image
         parts += [{"type": "text", "text": "The brand assets used in this design:"}, llm.img_part(sheet)]
     hexes = [h for h in (brief.palette or []) if isinstance(h, str)]
     palette = f"\nBrand palette for recolours: {', '.join(hexes)}." if hexes else ""
     raw = llm.chat_vision(JUDGE_SYSTEM.replace("{palette}", palette), parts, json_mode=True, attempts=2)
-    blob = raw[raw.find("{"): raw.rfind("}") + 1]
-    answer = json.loads(blob) if blob else {}
-    return answer if isinstance(answer, dict) else {}
+    return llm.parse_json_reply(raw)
+
+
+PAINT_FLAGS = ("lettering", "artefacts")
+
+
+class ReviewNotes(list):
+    """Notes for the job log, plus `flags`: what the first review saw in the
+    painting itself ({"lettering": bool, "artefacts": bool})."""
+
+    def __init__(self, notes=(), flags: dict | None = None):
+        super().__init__(notes)
+        self.flags = dict(flags or {k: False for k in PAINT_FLAGS})
+
+
+def _flag(v) -> bool:
+    return v is True or (isinstance(v, str) and v.strip().lower() == "true")
+
+
+def paint_flags(answer: dict) -> dict:
+    """The judge's painting flags as real booleans (absent = False)."""
+    return {k: _flag(answer.get(k)) for k in PAINT_FLAGS}
+
+
+def _readable_available() -> bool:
+    """True when the readability pass (compose/readable.py) exists: then it
+    owns readability without a judge, and this module does not recolour."""
+    import importlib.util
+
+    return importlib.util.find_spec(f"{__package__.rsplit('.', 1)[0]}.compose.readable") is not None
+
+
+def recolor_unreadable(bg_path: str, brief: Brief) -> list[str]:
+    """Without a judge: each text below MIN_CONTRAST on its paint takes the
+    brand colour (or black or white) that reads best there."""
+    from ..compose.backing import best_ink, under_luminance
+
+    notes = []
+    for p, c in zip(brief.placements, contrast_of(bg_path, brief)):
+        if c is None or c >= MIN_CONTRAST:
+            continue
+        ink = best_ink(under_luminance(bg_path, p, brief.placements), list(brief.palette or []))
+        p.style = {**(p.style or {}), "color": ink}
+        notes.append(f"refine: {p.role} ink -> {ink} (contrast {c:.1f} on the painting, no judge)")
+    return notes
 
 
 def refine(
@@ -360,29 +473,38 @@ def refine(
     rounds: int | None = None,
     fit: bool = True,
     refused_before: list[str] | None = None,
-) -> list[str]:
-    """Render, judge, fix; at most `rounds` (MAX_JUDGE_ROUNDS) times. Notes for the job log."""
+) -> ReviewNotes:
+    """Render, judge, fix; at most `rounds` (MAX_JUDGE_ROUNDS) times. Notes for
+    the job log; their `.flags` carry the first review's painting flags."""
     rounds = config.MAX_JUDGE_ROUNDS if rounds is None else rounds
     cat = {a.id: a for a in catalog or []}
     if fit:
         fit_to_ink(brief, cat)
-    notes: list[str] = []
+    notes = ReviewNotes()
     refused: list[str] = list(refused_before or [])  # e.g. from the previous auto-fix on this draft
     for r in range(1, rounds + 1):
         preview = Path(workdir) / f"{vid}_refine{r}.png"
         render(bg_path, brief, preview)
         try:
-            answer = judge(str(preview), brief, cat, trajectory, sheet, refused)
+            answer = judge(str(preview), brief, cat, trajectory, sheet, refused, bg_path=bg_path)
         except Exception as e:  # an unusable judge keeps the last placement
             notes.append(f"refine round {r}: judge unavailable ({str(e)[:60]})")
+            if not _readable_available():  # else the readability pass owns it
+                notes += recolor_unreadable(bg_path, brief)  # readability is still measured in code
             break
+        if r == 1:
+            notes.flags = paint_flags(answer)
+            if any(notes.flags.values()):
+                notes.append("refine round 1: painting flagged ("
+                             + ", ".join(k for k, v in notes.flags.items() if v) + ")")
         issues = [str(i)[:80] for i in answer.get("issues") or []]
         if not (answer.get("fixes") or answer.get("recolor")):  # an "ok" with fixes still gets them
             notes.append(f"refine round {r}: approved" + (f" ({'; '.join(issues[:2])})" if issues else ""))
             break
         refused = []
-        applied = apply_fixes(brief, answer.get("fixes"), trajectory, cat, refused)
-        applied += apply_recolors(brief, answer.get("recolor"), list(cat.values()))
+        # recolours first: their piece ids index the placements before a drop
+        applied = apply_recolors(brief, answer.get("recolor"), list(cat.values()))
+        applied += apply_fixes(brief, answer.get("fixes"), trajectory, cat, refused)
         log.info("[%s] refine round %d: %d issues, %d fixes applied, %d refused", vid, r, len(issues), len(applied), len(refused))
         notes.append(f"refine round {r}: {'; '.join(issues[:3]) or 'fixes proposed'}")
         notes += applied + [f"refine: refused {x}" for x in refused]

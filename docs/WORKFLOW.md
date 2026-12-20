@@ -15,9 +15,11 @@ Brief + brand kit
   → Ingest: assets, metadata, palette, typography, rules
   → Plan: creative director LLM per variant: concept, copy, placements, scene prompt
     (chat: the user approves the proposal, then reviews and edits the plans)
-  → Proof: transparent PNG of the foreground at final positions
-  → Generate: background scene guided by the proof
-  → Review: vision judge fixes placement and readability (≤ 2 rounds)
+  → Proof: transparent PNG of the foreground at final positions (for the canvas)
+  → Generate: background scene (layout-first: art-only reference or none;
+    background-first: no reference, then the pieces are placed on the scene)
+  → Readability pass, then review: vision judge fixes placement and readability
+    (≤ 2 rounds) and flags painted lettering or artefacts (one clean repaint)
   → Composite: exact text + brand assets + shapes over the generated scene
   → Package: editable manifest and canvas
   → Edit: change copy, geometry, assets, or background independently
@@ -59,8 +61,81 @@ different nudge (an angle) so parallel calls spread out; there are no fixed
 composition templates and no rule-based fallback planner: an unusable answer is
 asked again, then the variant is dropped.
 
+**Design voice.** `Grammar.design_voice` records how the brand designs:
+`expressiveness` (1 sober, Google-like .. 5 expressive, Spotify-like),
+`signature_devices`, `rendering`, `composition_habits`, `type_attitude` and
+`never`. One vision call over up to six brand images (`brief/voice.py`)
+reads it at ingest, or at the first plan when it is missing; a failure leaves
+it empty and planning goes on. The director starts from the brand's level,
+moves it with the request (launch, festival, "bold" up; corporate, report
+down; an explicit direction wins) and states it as `expressiveness:
+{level, why}` (shown on the plan card). Levels 1-2 ask for restraint done with
+craft; 4-5 for layered, intricate pictures. Every level asks for a crafted
+picture, never a stock scene or a pale gradient.
+
+The element pool (28) puts logos first, then the assets whose name, meaning
+or tags share the most words with the request.
+
 The only fixed rules are the ones the machinery needs: fractional rects, real
 asset ids, no text-text overlap, and no lettering in the painted scene.
+
+**Image profile.** `config.image_profile()` says what the image backend does
+well: `trajectories` (the ways variants are made, alternated) and `reference`
+(what a layout-first painting is sent). Cloudflare's small FLUX model:
+`["bg"]`, `none`; gpt-image: `["layout", "bg"]`, `full` (the whole layout,
+copy included, on mid grey: it paints the plate behind it); fal Seedream:
+`["layout", "bg"]`, `art` (not yet tested with `full`). An `art` guide with
+nothing on it (no logo, art or free shape: a brand with no kit) is not sent;
+the painter gets the prompt alone, with the copy zone lines. The
+env vars `TRAJECTORIES` (`layout,bg`) and `FILL_REFERENCE` (`none|art|full`)
+override it when set.
+
+**The painter's reference** (`compose/fill.py`). With `art`, the painter gets
+`{vid}_bg_guide.png`: only the brand art and logo (and free decorative
+shapes) at their final positions, flattened on white. It never shows text, a
+shape that holds text (a CTA pill, a copy card) or a chart: models re-render
+glyphs they are shown and paint empty buttons. There are no hazes, glows or
+contact shadows either: models reproduced those soft blobs as spots. Copy zones
+reach the painter as words only, one line per place, in the tone the ink needs
+("At the top left: light copy sits there: keep it deep, even and
+uncluttered"). With `none` (or a background-first failure that falls back to
+layout-first on such a backend) the same layout-aware prompt is painted with
+no image at all. The background-first scene prompt (`compose/bgfirst.py`)
+also asks for the copy zone in the tone the copy's ink needs.
+
+With `full` (experimental), the painter sees the whole layout as planned —
+copy, pills, art and logo in their real colours — flattened on mid grey (white
+copy on white would be invisible), and is asked for the clean background
+**plate** behind it: never the shown letters, buttons, logo or art; under each
+copy block the tone its colour needs; the subject around the copy, not under
+it. No composition rule and no zone-by-zone tone lines (it sees the copy).
+Copied lettering is caught in code (`compose/ghost.py`: the paint's edges
+match the planned glyph outlines, or the lettering's area is far busier than
+the paint around it). Then the variant is painted again with the `art`
+reference; if that still carries lettering, the review's clean repaint
+(background-first, no reference) follows. The check runs for every
+layout-first painting.
+
+The logo never stays under another piece: when every corner and short slide
+is blocked, the design system takes the nearest clear spot of the safe area,
+shrinking the logo to 70% at most before it would overlap
+(`system._clear_spot`). The planner keeps the hero beside the copy and paints
+nothing that exists to hold words; the idea critic scores a picture that needs
+words, or a hero that must sit under the copy, at most 3 for paintability.
+
+The planner's scene text is cleaned in code before any painter sees it
+(`fill.clean_scene_text`): a sentence asking for lettering (quoted words,
+"reading", "text", fonts, pt sizes) goes whole — told "no text" as well, the
+painter painted the blank chips the words were meant for; what a calm area is
+"for" goes ("for dark typography", "(behind 'Sale')"); pixel sizes go; a
+palette name on the wrong hex is corrected. Layout-first prompts also drop the
+planner's calm-zone sentences: the layout is fitted after planning, so they go
+stale, and the measured zone lines (art) or the layout image (full) are the
+truth.
+
+Copy on its own filled pill or card adds no tone line (its backing is behind
+the letters), and light and dark copy in one area get one "calm" line, never
+two that contradict.
 
 ### Mechanical checks (code)
 
@@ -74,8 +149,9 @@ asset ids, no text-text overlap, and no lettering in the painted scene.
 - Logo colourway (`compose/backing.py`): the logo takes the sibling (green,
   white...) that contrasts with the pixels painted under it.
 
-No code recolours text or paints scrims, cards or glows: readability is the
-review's job.
+Readability (`compose/readable.py`, when present) runs after the logo
+colourway and again after the review: tone shaping under copy, ink, asset
+colourway, small moves and outlines. No code paints scrims, cards or glows.
 
 ### Review (placement and readability)
 
@@ -85,6 +161,21 @@ render with the creative plan and the asset sheet, and fixes it, up to
 resize or drop art; move copy blocks (copy far apart is reviewed as separate
 blocks; copy is locked in layout-first designs); recolour a text's ink or a
 pill's fill (preferring the brand palette); switch the logo's colourway.
+Without a judge, code recolours unreadable text only when `compose/readable.py`
+is missing.
+
+The judge also inspects the painting: `"lettering"` (painted letters, numbers
+or sign-like marks) and `"artefacts"` (blobs, spots, smudges, halo patches, a
+doubled copy of a placed asset). `refine()` returns its notes with these
+first-round `flags`. A flagged variant is painted again **once**,
+background-first with no reference (scene prompt, then the vision art director
+places the pieces), followed by logo colourway, readability and one review
+round; the job log records the repaint and why.
+
+**Pick** (`layout/pick.py`): the vision judge scores every design 0-10 on idea,
+distinctiveness, brand fit, craft and readability; the best total wins. A
+design whose fill failed or whose final review flagged lettering or artefacts
+never wins while a clean one exists.
 The **Auto-fix placement** button on a chat card runs one more pass on that draft
 (`POST /api/brands/{brand}/jobs/{job}/autofix` with `{parent, chat_id}`); the
 result is a new child draft, and a repeat run is told which fixes did not fit.
@@ -137,9 +228,27 @@ image layer rendered by the same code, with the spec in `style.chart`.
 reference boards (`backend/scripts/extract_recipes.py <folder>`): the visual
 device, layout, type treatment, colour strategy and what the picture does, with
 no brand names or copy. Before planning, one call pitches about 8 concepts from
-a sample of recipes in the request's format (infographic, or ad and social) and
-chooses the strongest n; each variant is planned from its chosen concept
-(`assigned_concept`). The plan card shows which recipe it borrows from. The
+a sample of recipes in the request's format (infographic, or ad and social).
+A separate critic call (`brief/critic.py`, temperature 0.2) scores each idea
+1-10 on originality, brand fit, request fit, paintability and visual craft;
+the top n by total are planned (ties go to the idea least like those already
+chosen; the scores are logged). If the critic fails, the pitch's own `chosen`
+order is used. Each variant is planned from its concept (`assigned_concept`).
+
+**User style references.** In the chat composer, "Use as style reference"
+uploads images with `as_reference=true` to `POST …/chats/{chat}/upload`: they
+are checked as PNG/JPEG/WebP under the upload cap, saved under
+`chats/refs/<chat>/` with a fresh id (never in the brand catalog) and shown
+as chips until used (`DELETE …/chats/{chat}/refs/{ref}` removes one, at most
+4 pending). Approving a proposal takes them: each is described once by a
+vision call (`brief/references.py`) as its design language: the recipe shape
+plus composition, lighting, camera and focus, texture, props, setting and
+mood, without brand names or the words in it. The idea round gets them first,
+marked `user_reference`, and pitches ideas in that language for this request
+(the same feel, not a replica); the critic ranks the ideas but the best one
+built on each reference always stays among the chosen. A concept on a user
+reference tells the designer to carry that language into `bg_prompt` in
+concrete words. The plan card shows which recipe it borrows from. The
 painter sees only `bg_prompt`, so the planner must name the concept's hero
 subject there; a pale wash is not a picture.
 
@@ -152,6 +261,22 @@ a reference board. Output: `workspace/scorecards/<time>/report.md`.
 
 ## Chat: the user approves before anything is made
 
+**One conversation per chat.** The agent keeps its message array across
+replies (`backend/app/chat_context.py`): every user turn, tool call, tool
+result and answer is stored in the chat file under `agent.log` (OpenAI chat
+format, newest 80 messages, whole turns). Each reply sends that log plus one
+user turn with what happened since the last reply: the user's messages with
+their images (style references go to the agent as pictures) and app notices.
+The agent's own cards and answers are not repeated; cards that change after
+they are posted (proposal status, variants) go into the system prompt as they
+stand now. The log moves on only when a reply succeeds.
+Before sending, `backend/app/llm_messages.py` shapes the array per provider:
+Gemini gets every tool call with its thought signature (Google's placeholder
+`skip_thought_signature_validator` for calls another model made, else Gemini
+answers 400); NVIDIA, Cloudflare and litellm get the plain OpenAI spec. Stored
+images are paths and become pictures at send time (the newest 4; older ones
+go as captions).
+
 In the brand chat the agent never starts a run itself. Its `propose_design`
 tool posts a **proposal card** (`backend/app/chat.py`, `frontend/src/components/ProposalCard.jsx`):
 
@@ -161,6 +286,11 @@ tool posts a **proposal card** (`backend/app/chat.py`, `frontend/src/components/
    with `{brief, ratio, variants, typeset}`.
 2. **Plan** — the creative director plans each variant only (`flow.plan_job`,
    saved as `job.plans`; nothing is painted). The planner is told the canvas ratio.
+   While it plans, the card shows the stage it is at (`backend/app/brief/progress.py`:
+   reading your references, pitching ideas, picking the strongest, designing,
+   written as the card's `stage`) with a spinner and a clock from `planning_since`
+   (`frontend/src/components/Working.jsx`; the same loader shows while a reply
+   or a run step is pending).
    Each layout-first plan then goes through the design system and collision fix
    (`flow.settle_plans`), so the layout the user reviews is the one that gets
    painted. If edits move it again at generation, the result is written back to
@@ -186,6 +316,57 @@ tool posts a **proposal card** (`backend/app/chat.py`, `frontend/src/components/
 
 Each step runs once per card: a second approve or generate returns 409.
 
+## Assets, references and curation
+
+**Two kinds of library item.** Every asset is an `element` (placed on the
+canvas: logo, mascot, icon, product card) or a `reference` (inspiration only,
+never placed). Ingest decides by vision; the user can switch it on the assets
+page (`PATCH /api/brands/{brand}/assets/{asset} {cls}`), which sets
+`role_lock: "user"`, and re-ingest never overrides a locked class
+(`backend/app/ingest/roles.py`). Each reference gets a **style card**
+(`backend/app/brief/style_cards.py`): one vision call → device, layout,
+typography, colour, picture, why, mood, tags. Ingest makes up to 24 per run;
+curation backfills up to 8 more when it needs them.
+
+**Curation before planning** (`backend/app/brief/curate.py`). On approve, one
+text call reads the request and a compact index of the whole library and
+chooses elements (each with why), 2-4 references (each with what to borrow)
+and gaps (what the library lacks). A vision call then looks at the chosen
+references beside alternates on a contact sheet and confirms or swaps them.
+Pinned items are always in; the logo joins when none was chosen. If the call
+fails, the shortlist falls back to word ranking and the palette references.
+The planner gets the shortlist (`brief/shortlist.py`) instead of the first 28
+elements; carded references are also pitched in the idea round. Without a
+shortlist (`/jobs` API, scorecard, tests) `plan_cohorts_llm` ranks as before.
+
+**Gaps** (`backend/app/brief/gaps.py`), resolved in order:
+1. `found` — the library has it after all (word search): it joins the shortlist;
+2. `paint` — not a brand asset (a scene object, a seasonal motif): it goes to
+   the design call as `paint_in_scene`, so the painter paints it;
+3. `ask` — only the real thing will do (a product, a person, a partner logo):
+   a blocking question card ("Upload it" / "Go without" / free text) and the
+   plan waits. "Go without" drops the need, "Upload it" waits for a chat
+   upload, free text becomes direction for the planner (`backend/app/chat_curation.py`).
+
+The proposal card carries `shortlist {elements: [{id, name, why, png}],
+references: [{id, name, borrow, png}]}` and `gaps [{need, resolution,
+asset_id?, note}]`.
+
+**In the chat** the agent has `ask_user` (a question card; ends its turn, at
+most 3 before a proposal), `curate_assets` (shows the shortlist and gaps, plans
+nothing), `pin_asset` and `find_assets` (results carry ids).
+
+| Route | Body | Does |
+|---|---|---|
+| `PATCH /api/brands/{b}/assets/{asset}` | `{cls: "element"\|"reference"}` | switch and lock; a reference gets a card |
+| `POST /api/brands/{b}/chats/{c}/upload` | multipart `files`, `use_as` = asset\|reference (default asset), `save` (default true) | save: into the library, ingested with the choice locked, then pinned; not saved: a chat-only reference (as `as_reference=true` did) or a chat-only pinned asset. SVG is refused as a reference |
+| `POST /api/brands/{b}/chats/{c}/pins` | `{asset_id}` | → `{pins}` |
+| `DELETE /api/brands/{b}/chats/{c}/pins/{asset}` | | → `{pins}` |
+| `POST /api/brands/{b}/chats/{c}/messages/{msg}/answer` | `{answer}` | answers a question card once (409 after); resumes the agent, or the waiting plan |
+
+A chat-only asset is stored with the chat and marked with `chat_id`: that
+chat's designs can place it, the library never lists it.
+
 ### Current image-model path
 
 - **Configured default for new Fal image edits:** `fal-ai/bytedance/seedream/v5/lite/edit`
@@ -194,14 +375,14 @@ Each step runs once per card: a second approve or generate returns 409.
 - Model routes can be overridden with `FAL_IMAGE_MODEL` and `FAL_T2I_MODEL`.
 - `IMAGE_BACKEND=openai` paints with `OPENAI_IMAGE_MODEL` (default `gpt-image-2.5-flare`);
   `OPENAI_IMAGE_MODE=direct|batch` picks direct Images API calls or one Batch API
-  job per group of parallel draws (see SETUP.md). A transparent wireframe is
-  flattened onto white before it is sent (its holes hide black pixels, which the
-  model would paint back as a dark smudge). No mask is sent: the prompt says the
-  blank canvas is empty and asks for a full-bleed scene behind the pieces.
+  job per group of parallel draws (see SETUP.md). The art-only reference is
+  drawn on white (transparent holes would be painted back as dark smudges). No
+  mask is sent: the prompt says the blank canvas is empty and asks for a
+  full-bleed scene behind the pieces.
 
 The model is responsible for the background, not exact copy composition. For an
-edit, Crux sends the transparent proof as the visual reference and asks for a
-text-free scene around the mapped foreground. Since edit models can copy or
+edit, Crux sends the art-only reference (no text) and asks for a text-free
+scene around the mapped foreground. Since edit models can copy or
 reinterpret visible reference pixels, the final compositor draws the real text
 and assets again. That preserves the exact foreground but **does not guarantee**
 that the model never echoes it in the background.

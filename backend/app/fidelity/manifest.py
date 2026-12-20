@@ -129,6 +129,9 @@ def build_manifest(brand_id: str, job_id: str, variant_id: str, bg_path: str, br
             if not a or not a.png:
                 continue
             paste = asset_paste_box(p, a.png, W, H)
+            img_style = {"fit": st.get("fit", "contain"), "colorway": a.colorway, "rotation": float(st.get("rotation") or 0), "placed_by": "layout"}
+            if isinstance(st.get("outline"), dict):  # sticker outline ({color, width px}): editor and preview draw it under the art
+                img_style["outline"] = dict(st["outline"])
             layers.append(
                 Layer(
                     type="image",
@@ -136,7 +139,7 @@ def build_manifest(brand_id: str, job_id: str, variant_id: str, bg_path: str, br
                     src=a.png,
                     asset_id=a.id,
                     bbox=paste,
-                    style={"fit": st.get("fit", "contain"), "colorway": a.colorway, "rotation": float(st.get("rotation") or 0), "placed_by": "layout"},
+                    style=img_style,
                     locked=False,
                 )
             )

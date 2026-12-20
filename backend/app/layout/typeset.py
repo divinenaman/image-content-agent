@@ -122,8 +122,24 @@ def _cased(text: str, case: str | None) -> str:
     if case == "lower":
         return text.lower()
     if case == "title":
-        return text.title()
+        return _title(text)
     return text
+
+
+def _title_word(word: str) -> str:
+    """A word with a capital already (AI, iOS, NEW) is written as the copy has
+    it; otherwise its first letter is capitalised (str.title() made 'AI' 'Ai'
+    and "don't" "Don'T")."""
+    if any(c.isupper() for c in word):
+        return word
+    for i, c in enumerate(word):
+        if c.isalpha():
+            return word[:i] + c.upper() + word[i + 1:]
+    return word
+
+
+def _title(text: str) -> str:
+    return re.sub(r"\S+", lambda m: _title_word(m.group(0)), text)
 
 
 def _width(font, text: str, tracking_px: float) -> float:

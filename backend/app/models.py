@@ -37,6 +37,12 @@ class Asset(BaseModel):
     cls: Literal["element", "reference"] = "element"
     colorway: str = ""  # "white" | "navy" | "blue" | … (colour variant of the element)
     colorway_group: str = ""  # same element in different colours shares this key
+    # "user" = the user chose cls (chat upload or the assets page); re-ingest never overrides it
+    role_lock: Literal["user", "auto"] = "auto"
+    # references: the image read as a design recipe (brief/style_cards.py); {} when none
+    style_card: dict[str, Any] = {}
+    # set on a chat-only upload: usable by that chat's designs, never listed in the library
+    chat_id: str = ""
 
 
 class LexiconEntry(BaseModel):
@@ -88,6 +94,9 @@ class Grammar(BaseModel):
     art_style: str = ""  # one line for the image model: medium + rendering style of the brand's imagery
     donts: list[str] = []
     palette_refs: list[str] = []  # reference asset ids — examples of the palette in use
+    # how the brand designs (brief/voice.py): expressiveness 1 sober .. 5 expressive,
+    # signature_devices, rendering, composition_habits, type_attitude, never
+    design_voice: dict[str, Any] = {}
 
     @field_validator("typography", "palette", mode="before")
     @classmethod
@@ -183,6 +192,12 @@ class Brief(BaseModel):
     violations: list[str] = []
 
 
+class Expressiveness(BaseModel):
+    """The director's target for one design: 1 sober .. 5 expressive, and why."""
+    level: int = Field(3, ge=1, le=5)
+    why: str = ""
+
+
 class Cohort(BaseModel):
     id: str
     name: str
@@ -211,6 +226,7 @@ class Cohort(BaseModel):
     bg_prompt: str = ""  # the planner's own prompt for the background painting
     palette: list[str] = []  # the colours this design uses, dominant first
     focal: str = ""  # the single thing the eye lands on first
+    expressiveness: Optional[Expressiveness] = None  # the director's target level for this design
 
 
 class CriticItem(BaseModel):
@@ -257,8 +273,8 @@ class Variant(BaseModel):
     image: str = ""
     trajectory: str = "layout"  # which way it was made: layout-first or background-first
     fill_prompt: str = ""  # the prompt prepared for image-model background generation
-    ref_image: str = ""  # the wireframe reference image sent with it
-    layout_image: str = ""  # color-corrected layout preview used by the Studio replay
+    ref_image: str = ""  # the reference image sent to the image model ("" = none: background-first)
+    layout_image: str = ""  # the wireframe: every piece on a transparent canvas (Studio "layout" step)
     fill_model: str = ""  # image model used to generate the background
     fill_error: str = ""  # non-empty when background generation failed and a fallback was used
     brief: Optional[Brief] = None

@@ -63,14 +63,12 @@ def test_no_copy_position_means_the_caller_falls_back(monkeypatch, tmp_path):
     assert onbg.vision_place(painting(tmp_path), brief()) is None
 
 
-def test_the_guide_shows_copy_zones_as_tonal_hazes_without_letters():
-    im = Image.new("RGB", (400, 400), fill.FIELDMAP_BASE)
+def test_copy_zones_reach_the_painter_as_tone_words_not_hazes():
     b = brief()
     b.placements.append(T("cta", [0.55, 0.1, 0.35, 0.08], "Go", color="#FFFFFF"))
-    out = fill._copy_haze(im, b)
-    dark_ink_zone = out.getpixel((120, 60))  # behind the dark headline: lighter than the base
-    light_ink_zone = out.getpixel((290, 55))  # behind white copy: darker than the base
-    assert sum(dark_ink_zone) > 3 * 0xD9 and sum(light_ink_zone) < 3 * 0xD9
+    lines = fill._copy_zone_lines(b)
+    assert any("light copy sits there: keep it deep" in line for line in lines)
+    assert not hasattr(fill, "_copy_haze")
 
 
 def test_a_card_shows_the_step_the_variant_is_on(tmp_path):

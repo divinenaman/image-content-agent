@@ -1,4 +1,5 @@
 import { fileUrl } from "../lib/fileUrl";
+import { WIREFRAME_BACKDROP } from "../lib/studioSteps";
 import { zoomProps } from "../lib/zoom";
 import React, { useEffect, useRef } from "react";
 
@@ -55,7 +56,14 @@ export default function TrailPanel({ job }) {
               alt={t.stage}
               title="click to zoom"
               {...zoomProps(fileUrl(t.image), `${t.stage} · ${t.label}`)}
-              style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8, border: "1px solid #dfe5f1", background: "#f7f9fd" }}
+              style={{
+                width: 72,
+                height: 72,
+                objectFit: "contain", // a wide asset sheet or a tall design shows whole, never a blank crop
+                borderRadius: 8,
+                border: "1px solid #dfe5f1",
+                background: t.stage === "layout" ? WIREFRAME_BACKDROP : "#f7f9fd",
+              }}
             />
           ) : (
             <div />

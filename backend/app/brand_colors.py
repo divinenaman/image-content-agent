@@ -13,8 +13,9 @@ READABLE = 3.0  # large display type; the vision judge checks the painted result
 
 def _rgb(hexv: str) -> tuple[int, int, int] | None:
     s = str(hexv or "").strip().lstrip("#")
-    if len(s) == 3:
+    if len(s) in (3, 4):
         s = "".join(c * 2 for c in s)
+    s = s[:6] if len(s) == 8 else s  # #RRGGBBAA: the colour, alpha aside (a backing card is near opaque)
     if len(s) != 6:
         return None
     try:

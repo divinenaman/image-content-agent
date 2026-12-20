@@ -1,5 +1,6 @@
 """Auto-fix placement from the UI: one judge pass on a draft's layers makes a new
 child draft; the parent is untouched and each layer keeps its own box shape."""
+import re
 import json
 
 from fastapi.testclient import TestClient
@@ -70,7 +71,7 @@ def test_autofix_makes_a_child_draft_and_leaves_the_parent(tmp_path, monkeypatch
     seen = fake_services(monkeypatch, '{"ok": false, "fixes": [{"id": "art1", "x": 0.3, "y": 0.2, "scale": 0.8}]}')
     before = mpath.read_text()
     d = autofix.create_autofix_draft("demo", "job_x", "edit-1")
-    assert d.id == "edit-2" and d.parent == "edit-1" and d.kind == "autofix" and d.status == "done"
+    assert re.fullmatch(r"edit-[0-9a-f]{8}", d.id) and d.parent == "edit-1" and d.kind == "autofix" and d.status == "done"
     assert "floating shelf" in seen[0]  # the variant's plan reaches the judge
     assert mpath.read_text() == before
     art = next(l for l in json.loads(open(d.manifest).read())["layers"] if l.get("asset_id") == "trophy")

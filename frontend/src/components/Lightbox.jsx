@@ -15,6 +15,9 @@ export default function Lightbox() {
   if (!box) return null;
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={box.caption || "image preview"}
       onClick={closeZoom}
       style={{
         position: "fixed",

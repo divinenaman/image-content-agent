@@ -33,7 +33,7 @@ def test_the_planner_must_stage_every_asset():
 def test_the_painter_builds_the_stage_and_never_paints_the_asset(monkeypatch, tmp_path):
     a = flame_asset(tmp_path)
     monkeypatch.setattr(store, "get_asset", lambda b, aid: a)
-    p = fill.fieldmap_prompt(staged_brief(), None, brand_id="duo")
+    p = fill.bg_prompt(staged_brief(), None, brand_id="duo")
     assert "resting on a sunlit windowsill" in p
     assert "flame" not in p.lower() and "streak" not in p.lower()  # what a prompt names gets painted
 
@@ -52,7 +52,7 @@ def test_the_logo_never_gets_a_stage_in_the_scene():
     assert "calm field" not in bgfirst.scene_prompt(b)
 
 
-def test_the_guide_marks_where_art_rests_with_a_shadow_not_its_colours(monkeypatch, tmp_path):
+def test_the_guide_shows_the_art_where_it_rests_with_no_shadow_blob(monkeypatch, tmp_path):
     a = flame_asset(tmp_path)
     monkeypatch.setattr(store, "load_catalog", lambda b: [a])
     seen = {}
@@ -64,14 +64,13 @@ def test_the_guide_marks_where_art_rests_with_a_shadow_not_its_colours(monkeypat
         return out.getvalue()
 
     monkeypatch.setattr(llm, "edit_image", edit_image)
-    monkeypatch.setattr(config, "FILL_REFERENCE", "fieldmap")
+    monkeypatch.setattr(config, "IMAGE_BACKEND", "fal")  # a backend whose layout-first guide is the art one
+    monkeypatch.delenv("FILL_REFERENCE", raising=False)
     fill.fill_background(staged_brief(), tmp_path / "bg.png", brand_id="duo", workdir=tmp_path)
     ref = seen["ref"]
     W, H = ref.size
-    r, g, b = ref.getpixel((int(0.225 * W), int(0.3 * H)))  # the middle of the flame's spot
-    assert abs(r - b) < 25  # no orange: nothing there to copy
-    below = ref.getpixel((int(0.225 * W), int(0.45 * H)))  # just under the flame: its contact shadow
-    assert sum(below) < 3 * 0xD9 - 30
+    assert ref.getpixel((int(0.225 * W), int(0.3 * H))) == (255, 120, 0)  # the flame itself, where it rests
+    assert ref.getpixel((int(0.225 * W), int(0.47 * H))) == (255, 255, 255)  # no contact shadow under it
 
 
 def test_background_first_paints_the_stage_where_the_art_was_planned_and_keeps_it_there(tmp_path):
@@ -104,6 +103,6 @@ def test_scene_clauses_that_name_a_placed_asset_never_reach_the_painter(monkeypa
     b.bg_story = ("A cheerful New Year scene: confetti in Streak green rains down across the top right, a subtle glow emanates from "
                   "the centre where the streak flame hero sits, soft bokeh lights dot the background. "
                   "Bottom-left is a warm green glow radiating from the flame.")
-    for p in (fill.fieldmap_prompt(b, None, brand_id="duo"), bgfirst.scene_prompt(b, brand_id="duo")):
+    for p in (fill.bg_prompt(b, None, brand_id="duo"), bgfirst.scene_prompt(b, brand_id="duo")):
         assert "flame" not in p.lower() and "streak" not in p.lower()
         assert "confetti in green rains down" in p and "bokeh" in p  # the rest of the scene survives

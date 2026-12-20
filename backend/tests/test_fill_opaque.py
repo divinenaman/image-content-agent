@@ -42,6 +42,7 @@ def test_the_painter_is_asked_for_an_opaque_scene(tmp_path, monkeypatch):
     from app.models import Brief, CopyBlock
 
     seen = {}
+    monkeypatch.setattr("app.config.IMAGE_BACKEND", "openai")
     monkeypatch.setattr("app.layout.canvas.render_layout",
                         lambda b, out, **k: Image.new("RGBA", (64, 64), (0, 0, 0, 0)).save(out))
     monkeypatch.setattr(llm, "edit_image",

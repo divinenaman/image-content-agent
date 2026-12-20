@@ -61,19 +61,18 @@ def test_the_painters_guide_carries_the_art_only(tmp_path, monkeypatch):
         return out.getvalue()
 
     monkeypatch.setattr(llm, "edit_image", edit_image)
-    monkeypatch.setattr(config, "FILL_REFERENCE", "fieldmap")
+    monkeypatch.setattr(config, "IMAGE_BACKEND", "fal")  # a backend whose layout-first guide is the art one
+    monkeypatch.delenv("FILL_REFERENCE", raising=False)
     b = mk(Placement(kind="image", role="hero", rect=[0.5, 0.05, 0.4, 0.2], asset_id="flame"),
            S("cta_pill", [0.06, 0.8, 0.5, 0.06], "#FF4B4B", shape="pill"),
+           T("cta", [0.1, 0.81, 0.4, 0.04], "Start"),
            T("headline", [0.06, 0.45, 0.88, 0.12], "Christmas Eve", color="#FFFFFF"),
            fields=[BgField(rect=[0, 0, 1, 0.4], color="#58CC02")])
     fill.fill_background(b, tmp_path / "bg.png", brand_id="duo", workdir=tmp_path)
     ref = seen["ref"]
     W, H = ref.size
-    r, g_, b_ = ref.getpixel((int(0.7 * W), int(0.15 * H)))
-    assert abs(r - b_) < 25  # the art is marked by a shadow under it, never its colours or shape
-    assert ref.getpixel((int(0.3 * W), int(0.83 * H))) == (0xD9, 0xD9, 0xD9)  # the button is described, not drawn
+    assert ref.getpixel((int(0.7 * W), int(0.15 * H))) == (255, 120, 0)  # the art, where it rests
+    assert ref.getpixel((int(0.3 * W), int(0.83 * H))) == (255, 255, 255)  # the button holds text: described, not drawn
+    assert ref.getpixel((int(0.5 * W), int(0.5 * H))) == (255, 255, 255)  # no headline glyphs
+    assert ref.getpixel((int(0.5 * W), int(0.3 * H))) == (255, 255, 255)  # no colour field block
     assert "Keep the bottom left plain" in seen["prompt"] and "card" not in seen["prompt"].split("Scene")[0]
-    assert all(r == g == b for _, (r, g, b) in ref.getcolors(1 << 20))  # only neutral tones: no brand colour
-    from PIL import ImageFilter
-    _e = ref.convert('L').filter(ImageFilter.FIND_EDGES)
-    assert max(_e.crop((2, 2, _e.width - 2, _e.height - 2)).getdata()) < 12  # soft haze: no letters or box edges

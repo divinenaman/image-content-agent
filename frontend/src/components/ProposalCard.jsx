@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import useTypesets from "../lib/useTypesets";
+import { expressivenessLine } from "../lib/expressiveness";
+import ProposalShortlist from "./ProposalShortlist";
+import Working from "./Working";
 
 const RATIOS = ["1:1", "4:5", "9:16", "16:9"];
 const VARIANTS = [1, 2, 3, 4];
@@ -22,8 +25,13 @@ export default function ProposalCard({ m, brandId, chatId }) {
           {m.variants} variant{m.variants > 1 ? "s" : ""} · {m.ratio}{m.typeset && m.status !== "pending" ? ` · ${m.typeset.replace(/_/g, " ")}` : ""}
         </span>
       </div>
+      <ProposalShortlist m={m} brandId={brandId} />
       {m.status === "pending" && <Approve m={m} brandId={brandId} chatId={chatId} />}
-      {m.status === "planning" && <div className="proposal-wait">Planning {m.variants} concept{m.variants > 1 ? "s" : ""}…</div>}
+      {m.status === "planning" && (
+        <Working className="proposal-wait" since={m.planning_since}
+                 label={m.stage ? m.stage[0].toUpperCase() + m.stage.slice(1) : `Planning ${m.variants} concept${m.variants > 1 ? "s" : ""}`} />
+      )}
+      {m.ref_warning && m.status !== "pending" && <div className="proposal-warn">{m.ref_warning}</div>}
       {m.status === "failed" && <div className="chat-error">Planning failed: {m.error || "unknown error"}. Ask again to retry.</div>}
       {(m.status === "planned" || m.status === "generating") && (
         <PlanReview m={m} brandId={brandId} chatId={chatId} locked={m.status === "generating"} />
@@ -313,6 +321,9 @@ function VariantPlan({ k, plan, ratio, edit, assets, brandId, locked, onChange }
         <div className="plan-right">
           <input className="plan-name" value={value("name")} onChange={setField("name")} aria-label="concept name" />
           {plan.idea && <p className="plan-idea">{plan.idea}</p>}
+          {expressivenessLine(plan.expressiveness) && (
+            <p className="plan-expressiveness">{expressivenessLine(plan.expressiveness)}</p>
+          )}
           <dl className="plan-facts">
             {plan.insight && (<><dt>Insight</dt><dd>{plan.insight}</dd></>)}
             {plan.focal && (<><dt>Focal point</dt><dd>{plan.focal}</dd></>)}

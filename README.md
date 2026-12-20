@@ -109,7 +109,9 @@ prompt ─▶ creative director LLM per variant (request verbatim + brand kit + 
 | LiteLLM — `kimi-latest` (vision) | post-fill readability judge (palette + `bg_tone` guard) |
 | Fal.ai — Seedream 5.0 Lite Edit (default image model) | background fills from a layout reference; exact text and brand elements are composited as separate layers |
 | Cloudflare Workers AI — FLUX.2 klein (free) | `IMAGE_BACKEND=cloudflare`: one reference (a text-free colour-field map), exact size, several accounts rotate on quota |
-| NVIDIA NIM (free) | `LLM_TEXT_BACKEND=nvidia`: text/planning → nemotron-3-ultra (reasoning), vision/judges/edit agent → nemotron-3.5-super-vl (thinking off); each role falls back to minimax-m3.1-flash |
+| NVIDIA NIM (free) | `LLM_TEXT_BACKEND=nvidia`: text/planning → nemotron-3-ultra (reasoning), vision/judges/edit agent → nemotron-3.5-super-vl (thinking off); text falls back to inkling-2-mini, minimax-m3.1-flash, glm-5.3-flash and the small, fast nemotron-3.5-lightning, vision to inkling-2-mini, then minimax-m3.1-flash (`NVIDIA_TEXT_MODELS` / `NVIDIA_VISION_MODELS`, comma-separated). A model that errors, hangs, answers `DEGRADED` or replies unusably hands over to the next, and outages are skipped by later calls for the cooldown; each later model keeps `NVIDIA_MODEL_RESERVE_S` (90, at most a quarter of the deadline; all later models together at most half) of the call's `NVIDIA_CALL_DEADLINE_S` (480), so a hung first model cannot starve the chain. Vision fails over fast: a model with an outage is skipped for `NVIDIA_MODEL_COOLDOWN_S` (300), the chain gives up after `NVIDIA_VISION_DEADLINE_S` (120), then Cloudflare vision (`CF_LLM_VISION_MODEL`) answers when CF credentials are set. The OpenAI key is used for images only |
+| Cloudflare Workers AI (free plan) | `LLM_TEXT_BACKEND=cloudflare`: text → `CF_LLM_TEXT_MODEL` (llama-3.3-70b), vision and judges → `CF_LLM_VISION_MODEL` (llama-4-scout), the chat agent → `CF_LLM_AGENT_MODEL` (qwen3.8-27b through the OpenAI-compatible `/ai/v1` endpoint; llama-4-scout writes tool calls as text). GLM-5.3, DeepSeek and inkling need a paid Workers plan. The free plan has a daily allowance (10,000 neurons): when it is used up (or Cloudflare fails), text and vision fall back to NVIDIA if its keys are set, and a style reference that could not be read is flagged on the plan card |
+| Google Gemini (AI Studio key) | `GOOGLE_GENAI_KEY` (or `GEMINI_KEY`). A fallback provider: text, vision and the chat agent go through `LLM_FALLBACKS` (default `nvidia,gemini,cloudflare`) after `LLM_TEXT_BACKEND` when it cannot answer (down, out of quota, every model failed), skipping a provider without credentials. Models: `GEMINI_TEXT_MODEL`, `GEMINI_VISION_MODEL` and `GEMINI_AGENT_MODEL` (all gemini-3.5-flash-lite; set gemini-3.5-flash for more detailed image reading; the agent's tool calls go through Google's OpenAI-compatible endpoint). `LLM_TEXT_BACKEND=gemini` makes it the primary |
 
 Details + module map + constraints: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
@@ -121,10 +123,9 @@ Details + module map + constraints: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.m
 backend/app/           FastAPI app — flow.py orchestrates the pipeline
   brief/               creative-director planner + placement validation helpers
   layout/              canvas renderer (wireframe proof/composite — tilt, none-paint) + optional perfect-loop judge
-  compose/             fill.py (whole-scene background fill + colour fields) + prompts
+  compose/             fill.py (whole-scene background fill + colour fields)
   fidelity/            manifest builder, text fitting (typo, tolerant weights), preview composite
   ingest/              brand kit pipeline, quality indexing, fonts, element/reference groups
-  archive/             the old generate-then-strip path (reference only, not imported)
 frontend/src/          React + Konva canvas (pages, components)
 workspace/             runtime data (brand kits under assets/ — not shipped; jobs under brands/)
   serve.py             backend entrypoint (cwd-safe)

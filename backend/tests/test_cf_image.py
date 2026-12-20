@@ -29,9 +29,12 @@ def fail(status, code=0, msg="nope"):
 def cf(monkeypatch):
     calls, replies = [], []
     monkeypatch.setattr(config, "CLOUDFLARE_CREDENTIALS", [("tok-a", "acc-a"), ("tok-b", "acc-b")])
+    monkeypatch.setattr(config, "CLOUDFLARE_API_TOKEN", "tok-a")
+    monkeypatch.setattr(config, "CLOUDFLARE_ACCOUNT_ID", "acc-a")
     monkeypatch.setattr(config, "CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-2-klein-9b")
     monkeypatch.setattr(cf_image.time, "sleep", lambda s: None)
     monkeypatch.setattr(cf_image, "_rested", {})
+    monkeypatch.setattr(cf_image, "_turn", lambda: 0)  # every call starts at the first account
 
     def post(url, headers=None, data=None, files=None, timeout=None):
         calls.append({"url": url, "auth": headers["Authorization"], "data": data, "files": files or {}})
@@ -91,6 +94,7 @@ def test_a_safety_flag_raises_without_burning_other_accounts(cf):
     assert len(calls) == 1
 
 
+@pytest.mark.image_routing
 def test_llm_routes_cloudflare_images_here(cf, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "IMAGE_BACKEND", "cloudflare")
     src = tmp_path / "wire.png"

@@ -8,7 +8,6 @@ pieces when glyphs still collide (no failure, no call).
 from __future__ import annotations
 
 import json
-import re
 
 from .. import llm
 from ..brief.placements import bg_hex_for, contrast_ratio, overlaps
@@ -62,12 +61,15 @@ def det_check(brief: Brief) -> list[CriticItem]:
     items.append(_item("piece_clearance", not bad, f"collisions: {bad}" if bad else "pieces clear of text",
                        "Move decorative elements/shapes off the text blocks. A CTA pill may sit under its own CTA label only."))
 
-    # 4. copy fits its box at a usable size
+    # 4. copy fits its box at a usable size (measured on the real canvas)
+    from .canvas import _brief_size
+
+    W, H = _brief_size(brief)
     small = []
     for t in texts:
         fp = resolve_font_path(str((t.style or {}).get("font") or ""))
         w, h = t.rect[2], t.rect[3]
-        fit = fit_text_block(fp, t.content, max(40.0, w * 1024), max(20.0, h * 1024), weight=as_weight((t.style or {}).get("weight")))
+        fit = fit_text_block(fp, t.content, max(40.0, w * W), max(20.0, h * H), weight=as_weight((t.style or {}).get("weight")))
         if fit["size"] < MIN_TEXT_PX and len(t.content) > 2:
             small.append(f"{t.role}({fit['size']}px)")
     items.append(_item("text_fit", not small, f"copy too big for its box: {small}" if small else "all copy fits its boxes",
@@ -245,7 +247,7 @@ def fix_collisions(brief: Brief, catalog: list, rounds: int = 2) -> tuple[Brief,
         }
         try:
             raw = llm.chat_text(ADJUST_SYSTEM, json.dumps(payload, ensure_ascii=False), model="pro", json_mode=True)
-            data = json.loads(re.sub(r"^```(?:json)?|```$", "", (raw or "").strip(), flags=re.M).strip() or "{}")
+            data = llm.parse_json_reply(raw)
         except (ValueError, RuntimeError) as e:  # malformed or missing answer: ask again
             notes.append(f"layout fix answer unusable ({str(e)[:60]}); asking again")
             continue
@@ -256,7 +258,9 @@ def fix_collisions(brief: Brief, catalog: list, rounds: int = 2) -> tuple[Brief,
         cand = current.model_copy(update={"placements": ps, "bg_fields": fs})
         new_fails = hard_failures(cand)
         if len(new_fails) < len(fails):
-            notes.append(f"layout fixed: {'; '.join(fails)[:160]}")
+            done = [f for f in fails if f not in new_fails]
+            left = f"; still: {'; '.join(new_fails)[:120]}" if new_fails else ""
+            notes.append(f"layout fixed: {'; '.join(done)[:160]}{left}")
             current, fails = cand, new_fails
         else:
             notes.append("layout fix did not help; kept the plan")

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, fileUrl } from "../api";
-import { zoomProps } from "../lib/zoom";
+import { api } from "../api";
+import AssetCard from "../components/AssetCard";
+import { CLASS_TABS, classCounts, filterByClass } from "../lib/assetClass";
 
 function TreeNode({ node, depth = 0, active, onPick }) {
   return (
@@ -40,6 +41,7 @@ export default function BrandHomePage() {
   const [useCase, setUseCase] = useState("");
   const [mismatch, setMismatch] = useState(0);
   const [assets, setAssets] = useState([]);
+  const [tab, setTab] = useState("all");
   const [busy, setBusy] = useState(false);
   const [ingestState, setIngestState] = useState({ running: false, log: [], result: null });
   const [rootPath, setRootPath] = useState("");
@@ -98,6 +100,10 @@ export default function BrandHomePage() {
     }
   };
 
+  const shown = filterByClass(assets, tab);
+  const counts = classCounts(assets);
+  const replaceAsset = (next) => setAssets((list) => list.map((a) => (a.id === next.id ? { ...a, ...next } : a)));
+
   const idx = ingestState.result;
   const lastLog = (ingestState.log || []).slice(-3);
 
@@ -125,7 +131,7 @@ export default function BrandHomePage() {
             <input
               value={rootPath}
               onChange={(e) => setRootPath(e.target.value)}
-              placeholder="…or folder path to index"
+              placeholder="…or folder path to index" aria-label="Folder path to index"
               style={{ ...inp, flex: 1, minWidth: 0, fontSize: 12 }}
             />
             <button onClick={() => startIngest(rootPath)} disabled={busy || ingestState.running || !rootPath.trim()} style={{ ...btn, padding: "6px 10px", fontSize: 12 }}>
@@ -173,47 +179,27 @@ export default function BrandHomePage() {
 
       <section style={{ padding: 18, overflow: "auto" }}>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="search name / semantic / tags" style={{ ...inp, minWidth: 220 }} />
-          <input value={kind} onChange={(e) => setKind(e.target.value)} placeholder="type (logo, charm…)" style={inp} />
-          <input value={color} onChange={(e) => setColor(e.target.value)} placeholder="colour" style={inp} />
-          <input value={useCase} onChange={(e) => setUseCase(e.target.value)} placeholder="use case" style={inp} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="search name / semantic / tags" aria-label="Search assets" style={{ ...inp, minWidth: 220 }} />
+          <input value={kind} onChange={(e) => setKind(e.target.value)} placeholder="type (logo, charm…)" aria-label="Asset type" style={inp} />
+          <input value={color} onChange={(e) => setColor(e.target.value)} placeholder="colour" aria-label="Colour" style={inp} />
+          <input value={useCase} onChange={(e) => setUseCase(e.target.value)} placeholder="use case" aria-label="Use case" style={inp} />
           <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
             <input type="checkbox" checked={!!mismatch} onChange={(e) => setMismatch(e.target.checked ? 1 : 0)} /> mismatches only
           </label>
         </div>
+        <div className="asset-tabs" role="tablist" aria-label="Asset role">
+          {CLASS_TABS.map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+              {label} <span>{counts[id]}</span>
+            </button>
+          ))}
+        </div>
         <div style={{ fontSize: 12, opacity: 0.6, marginBottom: 10 }}>
-          {folder ? `class: ${folder}` : "all classes"} · {assets.length} indexed
+          {folder ? `class: ${folder}` : "all classes"} · {shown.length} of {assets.length} indexed
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 12 }}>
-          {assets.map((a) => (
-            <div key={a.id} style={{ background: "#fff", border: "1px solid #dfe5f1", borderRadius: 12, overflow: "hidden" }}>
-              {a.png ? (
-                <img
-                  src={fileUrl(a.png)}
-                  alt={a.name}
-                  title="click to zoom"
-                  {...zoomProps(fileUrl(a.png), a.name)}
-                  style={{ width: "100%", height: 120, objectFit: "contain", background: "#f4f6fb" }}
-                />
-              ) : (
-                <div style={{ height: 120, background: "#f4f6fb" }} />
-              )}
-              <div style={{ padding: 10, fontSize: 12 }}>
-                <div style={{ fontWeight: 700 }}>{a.name.slice(0, 30)}</div>
-                <div style={{ opacity: 0.6 }}>{a.kind} · {a.folder || "(root)"}</div>
-                <div style={{ marginTop: 4, opacity: 0.8 }}>{a.semantic}</div>
-                <div style={{ marginTop: 4, display: "flex", gap: 4, flexWrap: "wrap" }}>
-                  {(a.colors || []).slice(0, 4).map((c) => (
-                    <span key={c} style={{ background: c, width: 14, height: 14, borderRadius: 4, border: "1px solid #ddd" }} />
-                  ))}
-                </div>
-                <div style={{ marginTop: 4, opacity: 0.65 }}>uses: {(a.use_cases || []).slice(0, 3).join(", ")}</div>
-                {!!(a.mismatches || []).length && (
-                  <div style={{ marginTop: 4, color: "#b91c1c" }}>⚠ {a.mismatches[0]}</div>
-                )}
-                <div style={{ marginTop: 4, opacity: 0.5 }}>rules: {(a.rule_refs || []).slice(0, 2).join(", ") || "—"}</div>
-              </div>
-            </div>
+          {shown.map((a) => (
+            <AssetCard key={a.id} brandId={brandId} asset={a} onChanged={replaceAsset} />
           ))}
         </div>
 

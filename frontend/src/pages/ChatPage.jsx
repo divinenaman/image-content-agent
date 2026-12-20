@@ -1,19 +1,27 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, fileUrl } from "../api";
 import { zoomProps } from "../lib/zoom";
 import AutofixButton from "../components/AutofixButton";
 import ProposalCard from "../components/ProposalCard";
+import ChatComposer from "../components/ChatComposer";
+import QuestionCard from "../components/QuestionCard";
+import AssetResults from "../components/AssetResults";
+import { assetResults } from "../lib/curation";
 import useTypesets from "../lib/useTypesets";
-import CanvasEditor from "../components/CanvasEditor";
+import { chatSignature } from "../lib/chatPoll";
+import { variantForDraft } from "../lib/draft";
+import { groupSteps } from "../lib/groupSteps";
+import { awaitingReply } from "../lib/chatThinking.js";
+import { clock } from "../lib/elapsed";
+import useNow from "../lib/useNow";
+import Working from "../components/Working";
+
+const CanvasEditor = lazy(() => import("../components/CanvasEditor"));
 
 const POLL_MS = 1500;
-const SUGGESTIONS = [
-  "Make a flyer for our summer challenge",
-  "Infographic: our product by the numbers",
-  "Show me the brand's logos and icons",
-  "What are the brand rules?",
-];
+const MANIFEST_RETRIES = 6; // "manifest not ready" right after a run: back off 1s, 2s, 4s… (capped)
+const NEAR_BOTTOM_PX = 160;
 
 /** Brand chat: one conversation to ingest, generate and edit. */
 export default function ChatPage() {
@@ -25,7 +33,10 @@ export default function ChatPage() {
   const [error, setError] = useState("");
   const total = useRef(0);
 
-  const refreshList = useCallback(() => api.chats(brandId).then(setChats).catch(() => {}), [brandId]);
+  const refreshList = useCallback(
+    () => api.chats(brandId).then(setChats).catch((e) => setError(`could not list chats: ${e.message || e}`)),
+    [brandId]
+  );
 
   // land on the latest chat (or a new one)
   useEffect(() => {
@@ -45,19 +56,29 @@ export default function ChatPage() {
     if (!chatId) return undefined;
     setMessages([]);
     setContext({});
+    setError("");
     let alive = true;
+    let inFlight = false; // one request at a time: a slow old tick never lands over a newer one
     let last = "";
-    // the whole thread each tick: finished runs update earlier cards (draft, pick)
-    const tick = () =>
+    // the whole thread each tick: finished runs patch earlier cards (draft, pick, images, plan)
+    const tick = () => {
+      if (inFlight) return;
+      inFlight = true;
       api.chat(brandId, chatId, 0)
         .then((c) => {
-          const sig = JSON.stringify([c.total, c.context, c.messages[c.messages.length - 1]?.id, c.messages.map((m) => `${m.draft || ""}|${m.status || ""}`)]);
-          if (!alive || sig === last) return;
+          if (!alive) return;
+          setError("");
+          const sig = chatSignature(c);
+          if (sig === last) return;
           last = sig;
           setMessages(c.messages);
           setContext(c.context || {});
         })
-        .catch((e) => alive && setError(String(e.message || e)));
+        .catch((e) => alive && setError(String(e.message || e)))
+        .finally(() => {
+          inFlight = false;
+        });
+    };
     tick();
     const t = setInterval(tick, POLL_MS);
     return () => {
@@ -66,7 +87,26 @@ export default function ChatPage() {
     };
   }, [brandId, chatId]);
 
-  const newChat = () => api.newChat(brandId).then((c) => navigate(`/b/${brandId}/chat/${c.id}`));
+  const newChat = () =>
+    api.newChat(brandId)
+      .then((c) => navigate(`/b/${brandId}/chat/${c.id}`))
+      .catch((e) => setError(`could not start a chat: ${e.message || e}`));
+
+  const onFocus = useCallback(
+    (jobId, draft) =>
+      api.chatFocus(brandId, chatId, jobId, draft)
+        .then(() => setContext((c) => ({ ...c, job_id: jobId, draft })))
+        .catch((e) => setError(`could not focus ${draft}: ${e.message || e}`)),
+    [brandId, chatId]
+  );
+
+  const pins = context.pins || [];
+  const setPins = (next) => setContext((c) => ({ ...c, pins: Array.isArray(next) ? next : [] }));
+  const unpin = useCallback((id) => api.unpinAsset(brandId, chatId, id).then((r) => setPins(r.pins)), [brandId, chatId]);
+  const togglePin = useCallback(
+    (asset, pinned) => (pinned ? unpin(asset.id) : api.pinAsset(brandId, chatId, asset.id).then((r) => setPins(r.pins))),
+    [brandId, chatId, unpin]
+  );
 
   return (
     <div className="chat-shell">
@@ -84,10 +124,12 @@ export default function ChatPage() {
         <Link className="chat-classic" to={`/b/${brandId}`}>Classic studio →</Link>
       </aside>
       <section className="chat-main">
-        <Thread messages={messages} context={context} onFocus={(jobId, draft) =>
-          api.chatFocus(brandId, chatId, jobId, draft).then(() => setContext({ job_id: jobId, draft }))} />
-        {error && <div className="chat-error">{error}</div>}
-        {chatId && <Composer brandId={brandId} chatId={chatId} empty={!messages.length} onSent={refreshList} focused={context.draft} />}
+        <Thread key={`thread-${chatId}`} messages={messages} context={context} onFocus={onFocus} onTogglePin={togglePin} />
+        {error && <div className="chat-error" role="alert">{error}</div>}
+        {chatId && (
+          <ChatComposer key={`composer-${chatId}`} brandId={brandId} chatId={chatId} empty={!messages.length} onSent={refreshList}
+                        focused={context.draft} pendingRefs={context.pending_refs || []} pins={pins} onUnpin={unpin} />
+        )}
       </section>
     </div>
   );
@@ -117,18 +159,47 @@ function BrandTypeset({ brandId }) {
   );
 }
 
-function Thread({ messages, context = {}, onFocus }) {
+function Thread({ messages, context = {}, onFocus, onTogglePin }) {
   const { brandId, chatId } = useParams();
   const end = useRef(null);
+  const nearBottom = useRef(true);
+  // one canvas editor open at a time: { card, draft } or null
+  const [open, setOpen] = useState(null);
+  const openRef = useRef(null);
+  openRef.current = open;
+  const dirty = useRef(false);
+  const setDirty = useCallback((d) => {
+    dirty.current = d;
+  }, []);
+  /** @returns {boolean} false when the reader kept their unsaved edits */
+  const openEditor = useCallback((next) => {
+    if (dirty.current && !window.confirm("Discard unsaved layer edits?")) return false;
+    dirty.current = false;
+    setOpen(next);
+    return true;
+  }, []);
+  const onScroll = (e) => {
+    const el = e.currentTarget;
+    nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+  };
   useEffect(() => {
-    // braces matter: scrollIntoView returns a Promise in newer browsers, and
-    // React would call a returned value as the effect's clean-up
-    end.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    // follow new messages only when the reader is already at the bottom; braces
+    // matter: scrollIntoView returns a Promise in newer browsers, and React
+    // would call a returned value as the effect's clean-up
+    if (nearBottom.current) end.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length]);
-  const last = messages[messages.length - 1];
-  const thinking = last && last.role === "user";
+  const shown = useMemo(() => groupSteps(messages), [messages]);
+  // the design being edited opens its layers
+  const current = [...shown].reverse().find((m) => m.draft && m.draft === context.draft && m.job_id === context.job_id);
+  const currentId = current?.id;
+  const currentDraft = current?.draft;
+  useEffect(() => {
+    // an editor already showing this draft (e.g. in its run cell) stays put
+    if (currentId && openRef.current?.draft !== currentDraft) openEditor({ card: currentId, draft: currentDraft });
+  }, [currentId, currentDraft, openEditor]);
+  const thinking = awaitingReply(messages);
   return (
-    <div className="chat-thread">
+    <div className="chat-thread" onScroll={onScroll}>
       <div className="chat-col">
         {!messages.length && (
           <div className="chat-hello">
@@ -136,22 +207,22 @@ function Thread({ messages, context = {}, onFocus }) {
             <p>Describe a flyer, ad or infographic. Drop brand files with the clip to add them to the kit.</p>
           </div>
         )}
-        {(() => {
-          const shown = groupSteps(messages);
-          // the design being edited opens its layers
-          const current = [...shown].reverse().find((m) => m.draft && m.draft === context.draft && m.job_id === context.job_id)?.id;
-          return shown.map((m) =>
-            m.kind === "proposal" ? (
-              <ProposalCard key={m.id} m={m} brandId={brandId} chatId={chatId} />
-            ) : m.role === "run" ? (
-              <RunCard key={m.id} run={m} context={context} onFocus={onFocus} />
-            ) : (
-              <Message key={m.id} m={m} startOpen={m.id === current}
-                       focused={!!m.draft && m.draft === context.draft && m.job_id === context.job_id} onFocus={onFocus} />
-            )
-          );
-        })()}
-        {thinking && <div className="chat-thinking"><span /><span /><span /></div>}
+        {shown.map((m) =>
+          m.kind === "proposal" ? (
+            <ProposalCard key={m.id} m={m} brandId={brandId} chatId={chatId} />
+          ) : m.kind === "question" ? (
+            <QuestionCard key={m.id} m={m} brandId={brandId} chatId={chatId} />
+          ) : m.role === "run" ? (
+            <RunCard key={m.id} run={m} context={context} onFocus={onFocus}
+                     openDraft={open?.card === m.id ? open.draft : null}
+                     setOpenDraft={(d) => openEditor(d ? { card: m.id, draft: d } : null)} onDirtyChange={setDirty} />
+          ) : (
+            <Message key={m.id} m={m} open={open?.card === m.id} pins={context.pins || []} onTogglePin={onTogglePin}
+                     setOpen={(o) => openEditor(o ? { card: m.id, draft: m.draft } : null)} onDirtyChange={setDirty}
+                     focused={!!m.draft && m.draft === context.draft && m.job_id === context.job_id} onFocus={onFocus} />
+          )
+        )}
+        {thinking && <Working className="chat-thinking" label="Thinking" since={messages[messages.length - 1]?.ts} />}
         <div ref={end} />
       </div>
     </div>
@@ -160,18 +231,46 @@ function Thread({ messages, context = {}, onFocus }) {
 
 /** The layered result inside the chat: background and every piece separate,
  *  editable, exportable (flat PNG, background alone, layers manifest). */
-function InlineEditor({ brandId, jobId, draft }) {
+function InlineEditor({ brandId, jobId, draft, onFocus, onDirtyChange }) {
+  const [shownDraft, setShownDraft] = useState(draft);
   const [job, setJob] = useState(null);
   const [manifest, setManifest] = useState(null);
   const [err, setErr] = useState("");
   useEffect(() => {
-    Promise.all([api.job(brandId, jobId), api.manifest(brandId, jobId, draft)])
-      .then(([j, m]) => {
-        setJob(j);
-        setManifest(m);
-      })
-      .catch((e) => setErr(String(e.message || e)));
-  }, [brandId, jobId, draft]);
+    let alive = true;
+    let timer = null;
+    setManifest(null);
+    setErr("");
+    const load = (attempt) =>
+      Promise.all([api.job(brandId, jobId), api.manifest(brandId, jobId, shownDraft)])
+        .then(([j, m]) => {
+          if (!alive) return;
+          setJob(j);
+          setManifest(m);
+        })
+        .catch((e) => {
+          if (!alive) return;
+          if (e?.status === 404 && attempt < MANIFEST_RETRIES) {
+            setErr("Layers not ready yet — retrying…");
+            timer = setTimeout(() => load(attempt + 1), Math.min(1000 * 2 ** attempt, 8000));
+            return;
+          }
+          setErr(String(e.message || e));
+        });
+    load(0);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [brandId, jobId, shownDraft]);
+  const onSaved = useCallback(
+    (next) => {
+      if (!next) return;
+      setShownDraft(next);
+      onFocus?.(jobId, next);
+    },
+    [jobId, onFocus]
+  );
   const layers = manifest?.layers || [];
   const bg = layers.find((l) => l.role === "background" || l.role === "design");
   const pieces = layers.filter((l) => l !== bg);
@@ -179,15 +278,18 @@ function InlineEditor({ brandId, jobId, draft }) {
     <div className="inline-editor">
       <div className="inline-bar">
         <span>
-          {manifest ? `${pieces.length} live layers on a separate background` : err || "Loading layers…"}
+          {manifest ? `${pieces.length} live layers on a separate background${shownDraft !== draft ? ` · saved as ${shownDraft}` : ""}` : err || "Loading layers…"}
         </span>
         {bg?.src && (
-          <a href={fileUrl(bg.src)} download={`${draft}-background.png`} className="step-open">Background PNG</a>
+          <a href={fileUrl(bg.src)} download={`${shownDraft}-background.png`} className="step-open">Background PNG</a>
         )}
       </div>
       {manifest && (
         <div className="inline-canvas">
-          <CanvasEditor job={job} manifest={manifest} variantId={job?.selected} />
+          <Suspense fallback={<div className="inline-bar">Loading editor…</div>}>
+            <CanvasEditor key={shownDraft} job={job} manifest={manifest} variantId={variantForDraft(job, shownDraft, manifest)}
+                          brandId={brandId} draft={shownDraft} onSaved={onSaved} onDirtyChange={onDirtyChange} />
+          </Suspense>
         </div>
       )}
     </div>
@@ -228,27 +330,36 @@ function PlanNote({ plan }) {
   );
 }
 
+/** The exact prompt the image model got for this variant's background. */
+function PromptNote({ prompt }) {
+  const [copied, setCopied] = useState(false);
+  if (!prompt) return null;
+  const copy = async (e) => {
+    e.preventDefault();
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (err) {
+      console.warn("copy failed", err);
+    }
+  };
+  return (
+    <details className="run-plan run-prompt">
+      <summary>
+        painter prompt
+        <button type="button" className="prompt-copy" onClick={copy}>{copied ? "copied" : "copy"}</button>
+      </summary>
+      <pre>{prompt}</pre>
+    </details>
+  );
+}
+
 /** One cell per run: every variant of a job side by side — the final image
  *  large (winner tagged in its corner), the steps that made it small beneath,
  *  and Edit opening that variant's layers inside the same cell. */
-function useNow(active) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!active) return undefined;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [active]);
-  return now;
-}
-
-function clock(seconds) {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-function RunCard({ run, context, onFocus }) {
+function RunCard({ run, context, onFocus, openDraft, setOpenDraft, onDirtyChange }) {
   const { brandId, chatId } = useParams();
-  const [openDraft, setOpenDraft] = useState(null);
   const live = run.variants.some((v) => !v.draft && v.status !== "failed");
   const now = useNow(live);
   const started = Math.min(...run.variants.map((v) => v.ts || Infinity));
@@ -284,6 +395,7 @@ function RunCard({ run, context, onFocus }) {
               {v.trajectory && <span className={`traj ${v.trajectory}`}>{v.trajectory === "bg" ? "background-first" : "layout-first"}</span>}
             </div>
             <PlanNote plan={v.plan} />
+            <PromptNote prompt={v.fill_prompt} />
             <div className="run-steps">
               {stepsFor(v.trajectory, v.images).map(([slot, label, help]) => {
                 let im = (v.images || []).find((x) => x.slot === slot || x.caption === label);
@@ -307,63 +419,27 @@ function RunCard({ run, context, onFocus }) {
               <div className="run-actions">
                 <button className={`run-edit${openDraft === v.draft ? " on" : ""}`}
                         onClick={() => {
-                          if (openDraft !== v.draft) onFocus(run.job_id, v.draft);
-                          setOpenDraft((d) => (d === v.draft ? null : v.draft));
+                          const opening = openDraft !== v.draft;
+                          if (setOpenDraft(opening ? v.draft : null) && opening) onFocus(run.job_id, v.draft);
                         }}>
                   {openDraft === v.draft ? "Close editor" : "Edit layers"}
                 </button>
                 <AutofixButton brandId={brandId} jobId={run.job_id} draft={v.draft} chatId={chatId} />
               </div>
             ) : (
-              <span className="run-wait">{v.status === "ready" ? `${v.wait || "finishing"}…` : `${v.status || "planning"}…`}</span>
+              <Working className="run-wait" label={v.status === "ready" ? v.wait || "finishing" : v.status || "planning"} />
             )}
           </div>
         ))}
       </div>
-      {openDraft && <InlineEditor brandId={brandId} jobId={run.job_id} draft={openDraft} />}
+      {openDraft && <InlineEditor key={openDraft} brandId={brandId} jobId={run.job_id} draft={openDraft} onFocus={onFocus} onDirtyChange={onDirtyChange} />}
     </div>
   );
 }
 
-/** Variant cards of one job fold into a run cell (with its concepts); other
- *  consecutive cards of the same step read as one card. */
-function groupSteps(messages) {
-  const out = [];
-  messages.forEach((m) => {
-    const prev = out[out.length - 1];
-    if (m.kind === "proposal") {  // each proposal is its own card
-      out.push(m);
-      return;
-    }
-    if (m.variant) {
-      if (prev?.role === "run" && prev.job_id === m.job_id) {
-        out[out.length - 1] = { ...prev, variants: [...prev.variants, m] };
-      } else {
-        const concepts = prev?.step === "Concepts planned" && prev.job_id === m.job_id ? out.pop() : null;
-        out.push({ id: `run-${m.id}`, role: "run", job_id: m.job_id, variants: [m], notes: concepts?.notes || [] });
-      }
-      return;
-    }
-    if (m.role === "step" && prev?.role === "step" && prev.step === m.step && !m.editor && !prev.editor) {
-      out[out.length - 1] = {
-        ...prev,
-        text: [prev.text, m.text].filter(Boolean).join("\n"),
-        images: [...(prev.images || []), ...(m.images || [])],
-        notes: [...(prev.notes || []), ...(m.notes || [])],
-      };
-      return;
-    }
-    out.push(m);
-  });
-  return out;
-}
-
-function Message({ m, startOpen = false, focused = false, onFocus }) {
+function Message({ m, open = false, setOpen, onDirtyChange, focused = false, onFocus, pins = [], onTogglePin }) {
   const { brandId, chatId } = useParams();
-  const [open, setOpen] = useState(startOpen);
-  useEffect(() => {
-    if (startOpen) setOpen(true);
-  }, [startOpen]);
+  const found = assetResults(m);
   if (m.role === "user") return <div className="msg user">{m.text}</div>;
   if (m.role === "assistant") return <div className="msg bot"><Markdown text={m.text} /></div>;
   return (
@@ -382,7 +458,7 @@ function Message({ m, startOpen = false, focused = false, onFocus }) {
             <AutofixButton brandId={brandId} jobId={m.job_id} draft={m.draft} chatId={chatId} className="step-focus" />
           )}
           {m.draft && (
-            <button className="step-layers" onClick={() => setOpen((o) => !o)}>
+            <button className="step-layers" onClick={() => setOpen(!open)}>
               {open ? "Hide layers" : "Layers & export"}
             </button>
           )}
@@ -390,7 +466,9 @@ function Message({ m, startOpen = false, focused = false, onFocus }) {
         </span>
       </div>
       {m.text && <div className="step-text">{m.text}</div>}
-      {!!m.images?.length && (
+      {found.length > 0 && onTogglePin ? (
+        <AssetResults assets={found} pins={pins} onTogglePin={onTogglePin} />
+      ) : !!m.images?.length && (
         <div className="step-imgs">
           {m.images.map((im) => (
             <figure key={im.path}>
@@ -400,7 +478,7 @@ function Message({ m, startOpen = false, focused = false, onFocus }) {
           ))}
         </div>
       )}
-      {open && m.draft && <InlineEditor brandId={brandId} jobId={m.job_id} draft={m.draft} />}
+      {open && m.draft && <InlineEditor key={m.draft} brandId={brandId} jobId={m.job_id} draft={m.draft} onFocus={onFocus} onDirtyChange={onDirtyChange} />}
       {!!m.notes?.length && (
         <details className="step-notes">
           <summary>details</summary>
@@ -434,66 +512,4 @@ function Markdown({ text }) {
   });
   if (list) blocks.push(<ul key="ul-end">{list}</ul>);
   return <>{blocks}</>;
-}
-
-function Composer({ brandId, chatId, empty, onSent, focused }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const file = useRef(null);
-
-  const send = async (value) => {
-    const t = (value ?? text).trim();
-    if (!t || busy) return;
-    setBusy(true);
-    try {
-      await api.chatSend(brandId, chatId, t);
-      setText("");
-      onSent();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const upload = async (files) => {
-    if (!files?.length) return;
-    setBusy(true);
-    try {
-      await api.chatUpload(brandId, chatId, files);
-    } finally {
-      setBusy(false);
-      if (file.current) file.current.value = "";
-    }
-  };
-
-  return (
-    <div className="chat-compose">
-      <div className="chat-col">
-        {empty && (
-          <div className="chat-chips">
-            {SUGGESTIONS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}
-          </div>
-        )}
-        <div className="chat-box">
-          <button className="chat-clip" title="Add brand files" onClick={() => file.current?.click()} disabled={busy}>
-            ＋
-          </button>
-          <input ref={file} type="file" multiple accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden
-                 onChange={(e) => upload(e.target.files)} />
-          <textarea
-            rows={1}
-            value={text}
-            placeholder={focused ? `Editing ${focused} — ask for a change, or for a new design…` : "Ask for a design…"}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                send();
-              }
-            }}
-          />
-          <button className="chat-send" onClick={() => send()} disabled={busy || !text.trim()}>↑</button>
-        </div>
-      </div>
-    </div>
-  );
 }

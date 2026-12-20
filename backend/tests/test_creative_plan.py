@@ -29,23 +29,25 @@ def test_the_planner_writes_a_plan_a_background_prompt_and_a_palette():
 
 def test_both_painters_paint_from_the_plans_own_prompt():
     b = planned()
-    for p in (fill.fieldmap_prompt(b, None), bgfirst.scene_prompt(b)):
+    for p in (fill.bg_prompt(b, None), bgfirst.scene_prompt(b)):
         assert "A sunlit desk at dawn" in p and "#58CC02" in p
 
 
-def test_models_that_copy_what_they_see_get_a_guide_others_get_the_layout(tmp_path, monkeypatch):
-    def edit_image(prompt, src, size="1024x1024", **kw):
+def test_layout_capable_models_get_the_art_guide_others_paint_from_the_prompt(tmp_path, monkeypatch):
+    def image(prompt, *a, **kw):
         out = BytesIO()
         Image.new("RGB", (8, 8)).save(out, format="PNG")
         return out.getvalue()
 
-    monkeypatch.setattr(llm, "edit_image", edit_image)
-    monkeypatch.setattr(config, "FILL_REFERENCE", "fieldmap")
+    monkeypatch.setattr(llm, "edit_image", image)
+    monkeypatch.setattr(llm, "generate_image", image)
+    monkeypatch.delenv("FILL_REFERENCE", raising=False)
+    monkeypatch.setattr(config, "IMAGE_BACKEND", "openai")
     _, _, ref = fill.fill_background(planned(), tmp_path / "v1_bg.png", workdir=tmp_path)
-    assert ref.endswith("v1_bg_guide.png")  # the chat shows a guide step
-    monkeypatch.setattr(config, "FILL_REFERENCE", "wireframe")
+    assert ref.endswith("v1_bg_guide.png")  # the chat shows the painter's guide step
+    monkeypatch.setattr(config, "IMAGE_BACKEND", "cloudflare")
     _, _, ref = fill.fill_background(planned(), tmp_path / "v2_bg.png", workdir=tmp_path)
-    assert ref.endswith("v2_bg_wire.png")  # the layout itself: no guide step
+    assert ref == ""  # no reference at all: no guide step
 
 
 def test_a_design_keeps_one_logo():

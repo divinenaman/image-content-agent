@@ -143,11 +143,13 @@ def fit_text_block(
     Returns {"size", "lines" (pre-wrapped), "line_gap"}. With force_size the
     text is wrapped at that size (no search)."""
     flat = (text or "").replace("\n", " ").strip() or " "
+    # a multiline block keeps the copy's own line breaks, as the layout's typesetter does
+    written = "\n".join(ln.strip() for ln in (text or "").strip().split("\n") if ln.strip()) or " "
     wrap_w = max(8.0, float(w_px))
 
     def pack(size: int) -> tuple[list[str], float, float]:
         f = load_font(font_path, size, weight)
-        lines = _wrap(f, flat, wrap_w) if multiline else [flat]
+        lines = _wrap(f, written, wrap_w) if multiline else [flat]
         try:
             asc, desc = f.getmetrics()
         except Exception:

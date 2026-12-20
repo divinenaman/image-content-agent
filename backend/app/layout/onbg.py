@@ -129,6 +129,35 @@ def place_prep(brief: Brief) -> list[Placement]:
     return [p for p in ps if keep(p)]
 
 
+BUSY_COPY = 0.25  # copy on paint busier than this (0 flat .. 1 busiest) does not read as designed
+CALMER = 0.5  # the copy moves only to a spot at most this busy relative to where it sits
+
+
+def settle_copy(bg_path: str, brief: Brief) -> list[str]:
+    """Layout-first, after painting: when the painter put busy detail under the
+    copy, the copy block (text plus the pills and cards holding it) moves as one
+    to the calmest open spot clear of the art and logo. Returns notes."""
+    ps = brief.placements or []
+    texts = [p.rect for p in ps if p.kind == "text" and (p.content or "").strip()]
+    if not texts:
+        return []
+    copy = [p for p in ps if _is_copy(p, texts)]
+    busy = busyness(bg_path)
+    x, y, w, h = _bounds(copy)
+    now = max(_mean(busy, p.rect) for p in copy if p.kind == "text")
+    if now <= BUSY_COPY:
+        return []
+    avoid = [p.rect for p in ps if p.kind == "image"]
+    nx, ny, _, _ = _best_spot(busy, w, h, avoid=avoid)
+    dx, dy = nx - x, ny - y
+    after = max(_mean(busy, [p.rect[0] + dx, p.rect[1] + dy, p.rect[2], p.rect[3]]) for p in copy if p.kind == "text")
+    if after > CALMER * now or any(_overlap([nx, ny, w, h], a) for a in avoid):
+        return []
+    for p in copy:
+        p.rect = [p.rect[0] + dx, p.rect[1] + dy, p.rect[2], p.rect[3]]
+    return [f"copy moved off busy paint ({now:.2f} → {after:.2f}) to {nx:.2f},{ny:.2f}"]
+
+
 def place(bg_path: str, brief: Brief) -> list[Placement]:
     busy = busyness(bg_path)
     ps = place_prep(brief)
@@ -217,17 +246,14 @@ def _units(ps: list[Placement]) -> dict[str, list[Placement]]:
 
 
 def _describe(uid: str, unit: list[Placement], catalog: dict) -> dict:
-    from ..brand_colors import luminance
+    from ..compose.backing import ink_is_light
 
     x, y, w, h = _bounds(unit)
     d = {"id": uid, "w": round(w, 3), "h": round(h, 3), "planned_x": round(x, 3), "planned_y": round(y, 3)}
     if uid.startswith("copy"):
         head = next((p for p in unit if p.kind == "text"), None)
-        ink = str((head.style or {}).get("color") or "#111111") if head else "#111111"
-        try:
-            d["ink"] = "light" if luminance(ink) > 0.5 else "dark"
-        except Exception:  # an unreadable colour string: assume dark ink
-            d["ink"] = "dark"
+        ink = str((head.style or {}).get("color") or "") if head else ""
+        d["ink"] = "light" if ink_is_light(ink) else "dark"
         d["text"] = " / ".join((p.content or "")[:40] for p in unit if p.kind == "text")
     else:
         art = next(p for p in unit if p.kind == "image")
@@ -265,8 +291,7 @@ def vision_place(
     if sheet and Path(sheet).exists():
         parts += [{"type": "text", "text": "The brand assets these units show:"}, llm.img_part(sheet)]
     raw = llm.chat_vision(VISION_SYSTEM, parts, json_mode=True, attempts=2)
-    blob = raw[raw.find("{"): raw.rfind("}") + 1]
-    answer = {u.get("id"): u for u in (json.loads(blob).get("units") or []) if isinstance(u, dict)}
+    answer = {u.get("id"): u for u in (llm.parse_json_reply(raw).get("units") or []) if isinstance(u, dict)}
     if "copy" not in answer:
         return None
     busy = busyness(bg_path)

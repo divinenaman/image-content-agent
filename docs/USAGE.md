@@ -76,7 +76,10 @@ pieces, up to two rounds.
 
 The image model may still echo details from its transparent reference in the
 background; the exact live text and assets are composited on top afterward. The
-reference and prompt used for each variant are visible in the Studio panel.
+reference and prompt used for each variant are visible in the Studio panel, with
+each build step shown on its own in the order it happened (layout-first: layout,
+reference sent, painted background, final design; background-first: painted
+background, pieces placed on it, final design).
 
 ## API-only smoke (optional)
 

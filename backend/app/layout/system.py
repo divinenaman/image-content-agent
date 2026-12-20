@@ -408,7 +408,31 @@ def _free_corner(logo: Placement, ps: list[Placement]) -> list[float]:
     corners = [[MARGIN, MARGIN, w, h], [1 - MARGIN - w, MARGIN, w, h],
                [MARGIN, 1 - MARGIN - h, w, h], [1 - MARGIN - w, 1 - MARGIN - h, w, h]]
     cx, cy = logo.rect[0] + w / 2, logo.rect[1] + h / 2
+    clear = [r for r in corners if _overlaps_any(r, others) <= 1e-6]
+    if clear:
+        return min(clear, key=lambda r: abs(r[0] + w / 2 - cx) + abs(r[1] + h / 2 - cy))
+    spot = _clear_spot(others, w, h, cx, cy)  # every corner blocked: anywhere in the safe area,
+    if spot:                                  # then smaller, never on top of another piece
+        return spot
     return min(corners, key=lambda r: (_overlaps_any(r, others), abs(r[0] + w / 2 - cx) + abs(r[1] + h / 2 - cy)))
+
+
+LOGO_SCALES = (1.0, 0.85, 0.7)  # a logo shrinks to 70% at most to find a clear spot
+SPOT_STEP = 0.01  # search grid for a clear logo spot
+
+
+def _clear_spot(others: list[Placement], w: float, h: float, cx: float, cy: float) -> list[float] | None:
+    """The clear rect nearest (cx, cy) inside the safe area, at the largest
+    of LOGO_SCALES that fits; None when none fits."""
+    for k in LOGO_SCALES:
+        sw, sh = w * k, h * k
+        nx, ny = int((1 - 2 * MARGIN - sw) / SPOT_STEP), int((1 - 2 * MARGIN - sh) / SPOT_STEP)
+        spots = [[MARGIN + i * SPOT_STEP, MARGIN + j * SPOT_STEP, sw, sh]
+                 for i in range(nx + 1) for j in range(ny + 1)]
+        clear = [r for r in spots if _overlaps_any(r, others) <= 1e-6]
+        if clear:
+            return min(clear, key=lambda r: (r[0] + sw / 2 - cx) ** 2 + (r[1] + sh / 2 - cy) ** 2)
+    return None
 
 
 ICON_MAX = 0.28  # an icon takes at most this share of its card's width

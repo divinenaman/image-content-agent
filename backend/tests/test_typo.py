@@ -43,3 +43,15 @@ def test_text_roles_get_brand_weights_when_the_planner_gives_none():
     w = {p.role: p.style.get("weight") for p in out}
     assert w["headline"] == 900 and w["stat"] == 900 and w["body"] == 600
     assert w["sub"] == 300  # an explicit weight is kept
+
+
+HOURS = "Christmas Eve: 8am - 4pm\nChristmas Day: Closed\nNew Year's Eve: 8am - 6pm\nNew Year's Day: 9am - 4pm"
+
+
+def test_fitting_keeps_the_line_breaks_the_copy_was_written_with():
+    # as the layout's typesetter does: hours, lists and addresses stay one per line
+    from app.fidelity.typo import fit_text_block
+
+    fit = fit_text_block(NUNITO, HOURS, 760, 270, multiline=True, weight=500)
+    assert fit["lines"] == HOURS.split("\n")
+    assert fit_text_block(NUNITO, "A\nB", 760, 100, multiline=False)["lines"] == ["A B"]

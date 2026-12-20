@@ -173,8 +173,68 @@ def _paste_asset(im: Image.Image, p: Placement, png: str, W: int, H: int, silhou
         alpha = asset.split()[3]
         solid = Image.merge("RGBA", (Image.new("L", asset.size, 0),) * 3 + (alpha,))
         im.alpha_composite(solid, (int(ox), int(oy)))
-    else:
-        im.alpha_composite(asset, (int(ox), int(oy)))
+        return
+    asset, pad = outline_under(asset, (p.style or {}).get("outline"))
+    _alpha_composite_clipped(im, asset, int(ox) - pad, int(oy) - pad)
+
+
+def _alpha_composite_clipped(im: Image.Image, layer: Image.Image, x: int, y: int):
+    """alpha_composite that accepts a layer hanging off the canvas edge."""
+    sx, sy = max(0, -x), max(0, -y)
+    if sx >= layer.width or sy >= layer.height:
+        return
+    if sx or sy:
+        layer = layer.crop((sx, sy, layer.width, layer.height))
+    im.alpha_composite(layer, (x + sx, y + sy))
+
+
+OUTLINE_MAX_WIDTH = 16  # px: a sticker outline, never a slab
+
+
+def outline_spec(outline) -> tuple[tuple[int, int, int], int] | None:
+    """A valid style["outline"] ({"color": hex, "width": px}) as (rgb, width), else None."""
+    from .. import brand_colors
+
+    if not isinstance(outline, dict):
+        return None
+    rgb = brand_colors._rgb(str(outline.get("color") or ""))
+    try:
+        width = int(round(float(outline.get("width") or 0)))
+    except (TypeError, ValueError):
+        return None
+    if rgb is None or width < 1:
+        return None
+    return rgb, min(width, OUTLINE_MAX_WIDTH)
+
+
+def _dilate(alpha: Image.Image, width: int) -> Image.Image:
+    """Morphological dilation by `width` px. Square dilations compose
+    additively, so a few small MaxFilters equal one big one, ~3x faster."""
+    left = width
+    while left > 0:
+        step = min(4, left)
+        alpha = alpha.filter(ImageFilter.MaxFilter(2 * step + 1))
+        left -= step
+    return alpha
+
+
+def outline_under(art: Image.Image, outline) -> tuple[Image.Image, int]:
+    """The art with a sticker outline under it: its alpha silhouette dilated by
+    `width` px (MaxFilter) in the outline colour. Returns (image, pad): the
+    image grows by `pad` px on every side; pad is 0 and the art unchanged when
+    there is no valid outline."""
+    spec = outline_spec(outline)
+    if spec is None:
+        return art, 0
+    rgb, width = spec
+    art = art.convert("RGBA")
+    padded = Image.new("RGBA", (art.width + 2 * width, art.height + 2 * width), (0, 0, 0, 0))
+    padded.paste(art, (width, width))
+    grown = _dilate(padded.split()[3], width)
+    out = Image.new("RGBA", padded.size, rgb + (0,))
+    out.putalpha(grown)
+    out.alpha_composite(padded)
+    return out, width
 
 
 def _draw_text(im: Image.Image, p: Placement, brief: Brief, W: int, H: int, silhouette: bool = False, wireframe: bool = False):
@@ -297,7 +357,8 @@ def render_proof_from_manifest(manifest, out_path: Path | str) -> str:
                 cx, cy = x + w / 2, y + h / 2
                 art = art.rotate(-rot, expand=True, resample=Image.BICUBIC)
                 x, y = cx - art.width / 2, cy - art.height / 2
-            im.alpha_composite(art, (int(x), int(y)))
+            art, pad = outline_under(art, st.get("outline"))
+            _alpha_composite_clipped(im, art, int(x) - pad, int(y) - pad)
         elif l.type == "text":
             placement = Placement(
                 kind="text",
@@ -364,38 +425,6 @@ def render_layout(brief: Brief, out_path: Path | str, brand_id: str = "", mode: 
     else:
         im.convert("RGB").save(out)
     return str(out)
-
-
-def _composite_text_pad(bg: Image.Image, p: Placement, brief: Brief, W: int, H: int):
-    """Soft, code-drawn pad beneath copy so it always reads on free-form art.
-
-    The image model paints the world with zero boxes; the pad is composited here
-    in the brief's backing colour — slightly translucent, feathered edges, so it
-    never reads as a pasted rectangle."""
-    role = str(getattr(p, "role", "") or "")
-    if role == "cta":  # the pill shape beneath already gives its backing
-        return
-    x, y, w, h = _rect_px(p.rect, W, H)
-    if w < 8 or h < 8:
-        return
-    col = (245, 243, 236)
-    best_a = 0.0
-    cx, cy = (x + w / 2) / W, (y + h / 2) / H
-    for f in getattr(brief, "bg_fields", None) or []:
-        fx, fy, fw, fh = _rect_px(f.rect, W, H)
-        ax = max(0.0, min(x + w, fx + fw) - max(x, fx))
-        ay = max(0.0, min(y + h, fy + fh) - max(y, fy))
-        if ax * ay > best_a:
-            best_a, col = ax * ay, _rgb(f.color or "")
-    pad = w * 0.10, h * 0.35
-    overlay = Image.new("RGBA", bg.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(overlay)
-    d.rounded_rectangle([x - pad[0], y - pad[1], x + w + pad[0], y + h + pad[1]], radius=min(w, h) * 0.35 + 8, fill=tuple(col) + (222,))
-    overlay = overlay.filter(ImageFilter.GaussianBlur(10))
-    try:
-        bg.alpha_composite(overlay)
-    except Exception:
-        pass
 
 
 def render_composite(bg_path: str, brief: Brief, out_path: Path | str, brand_id: str = "") -> str:

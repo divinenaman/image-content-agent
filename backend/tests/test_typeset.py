@@ -159,3 +159,13 @@ def test_styled_labels_share_their_role_size_and_never_outgrow_it():
     for p in out:
         rs = typeset.layout_runs(p.content, p.style, p.rect[2] * 1024, p.rect[3] * 1280, FONT)
         assert all(r.size <= p.style["size"] for r in rs)
+
+
+@pytest.mark.parametrize("text,want", [
+    ("practice real conversations with an AI partner", "Practice Real Conversations With An AI Partner"),
+    ("new on iOS and macOS", "New On iOS And macOS"),
+    ("don't miss it", "Don't Miss It"),
+    ("NEW: 24/7 help", "NEW: 24/7 Help"),
+])
+def test_title_case_keeps_acronyms_and_inner_capitals(text, want):
+    assert typeset._cased(text, "title") == want

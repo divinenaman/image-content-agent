@@ -5,7 +5,22 @@ from __future__ import annotations
 
 from ..models import Brief
 from .. import store
-from .fill import _BG_FORBID, _scene_lines, _where, stage_setting
+from .fill import _BG_FORBID, _scene_lines, _where, copy_tone, stage_setting
+
+
+_ZONE_TONE = {
+    "dark": "a deep, dark, even, low-detail tone, because light copy goes there",
+    "light": "a light, even, low-detail tone, because dark copy goes there",
+    "calm": "an even, low-detail tone",
+}
+
+
+def _copy_need(brief: Brief) -> str:
+    """The tone most of the copy's ink needs ("dark", "light" or "calm")."""
+    needs = [copy_tone(str((p.style or {}).get("color") or "")) for p in brief.placements or []
+             if p.kind == "text" and (p.content or "").strip()]
+    needs = [n for n in needs if n != "calm"]
+    return max(sorted(set(needs)), key=needs.count) if needs else "calm"
 
 
 def scene_prompt(brief: Brief, grammar=None, brand_id: str = "") -> str:
@@ -14,8 +29,8 @@ def scene_prompt(brief: Brief, grammar=None, brand_id: str = "") -> str:
         lines.append(f"Visual trend: {brief.trend} — commit to it, make it feel current and scroll-stopping.")
     zone = brief.copy_zone or "top"
     lines.append(
-        f"Composition: this is the background of a social ad. Leave a large, calm, EMPTY area at the {zone} "
-        "(about 40% of the canvas) with an even, low-detail tone where a headline will be added later. Put the "
+        f"Composition: this is the background of a social ad. Leave a large, EMPTY area at the {zone} "
+        f"(about 40% of the canvas): {_ZONE_TONE[_copy_need(brief)]}, where a headline will be added later. Put the "
         "focal subject on the opposite side with strong depth and light leading the eye toward that open area. "
         "Brand artwork will also be placed on top later, so keep one more small calm spot free."
     )

@@ -163,7 +163,8 @@ def _color_family(hexv: str) -> str:
 def enrich_classification(assets: list[Asset], grammar: Grammar | None = None) -> list[Asset]:
     """Stamp cls/colorway/colorway_group on every asset (idempotent)."""
     for a in assets:
-        a.cls = cls_of(a)
+        if a.role_lock != "user":  # the user's own choice is never re-derived
+            a.cls = cls_of(a)
         if a.cls == "element":
             cw, group = colorway_of(a)
             a.colorway = cw

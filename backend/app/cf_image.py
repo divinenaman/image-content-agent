@@ -6,13 +6,19 @@ layout wireframe for background fills, or the source image for edits. FLUX.2
 has no inpainting mask, so a masked edit is drawn whole and the original is
 pasted back outside the editable window in code.
 
-Several free accounts (10k neurons/day each, reset 00:00 UTC) rotate: an
-account that is rate-limited or out of its allocation rests until the next
-UTC day and the call moves to the next account.
+Several free accounts (10k neurons/day each, reset 00:00 UTC) rotate, each
+call starting at the next account: an account out of its allocation for a model
+rests (for that model) until the next UTC day and the call moves on. When every
+account is spent on the configured model the cheaper FALLBACK_MODELS are tried;
+when all are spent the call fails at once with a clear error (no flat canvas is
+passed off as a painting).
 """
 from __future__ import annotations
 
 import base64
+import itertools
+import logging
+import threading
 import time
 from datetime import datetime, timezone
 from io import BytesIO
@@ -33,16 +39,39 @@ _REF_LINE = (
     "Input image 0 is the layout reference: keep its composition and the positions "
     "of everything in it."
 )
-_rested: dict[str, str] = {}  # account -> UTC day it ran out
+# tried in order after config.CF_IMAGE_MODEL (smaller = fewer neurons per draw)
+FALLBACK_MODELS = ("@cf/black-forest-labs/flux-2-klein-4b",)
+_rested: dict[tuple[str, str], str] = {}  # (account, model) -> UTC day it ran out
+_counter = itertools.count()
+_counter_lock = threading.Lock()
+log = logging.getLogger("crux.cf_image")
+
+
+class QuotaExhausted(RuntimeError):
+    """Every account has used its daily free allocation on every model."""
 
 
 def _today() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
-def _accounts() -> list[tuple[str, str]]:
-    live = [(t, a) for t, a in config.CLOUDFLARE_CREDENTIALS if _rested.get(a) != _today()]
-    return live or list(config.CLOUDFLARE_CREDENTIALS)
+def _turn() -> int:
+    """A rising number per call: calls start at different accounts (round robin)."""
+    with _counter_lock:
+        return next(_counter)
+
+
+def _models() -> list[str]:
+    return list(dict.fromkeys([config.CF_IMAGE_MODEL, *FALLBACK_MODELS]))
+
+
+def _accounts(model: str, start: int = 0) -> list[tuple[str, str]]:
+    """Accounts with allocation left today for this model, from `start` on."""
+    creds = list(config.CLOUDFLARE_CREDENTIALS)
+    if creds:
+        k = start % len(creds)
+        creds = creds[k:] + creds[:k]
+    return [(t, a) for t, a in creds if _rested.get((a, model)) != _today()]
 
 
 def _snap16(v: int) -> int:
@@ -74,33 +103,62 @@ def _image_of(resp) -> bytes:
     return resp.content
 
 
-def _draw(prompt: str, size: str, ref: Path | None) -> bytes:
-    w, h = parse_size(size)
-    data = {"prompt": prompt[:MAX_PROMPT], "width": str(_snap16(w)), "height": str(_snap16(h))}
-    files = {"input_image_0": ("ref.png", ref.read_bytes(), "image/png")} if ref else {}
-    last = "no Cloudflare account configured (CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID)"
+def _post(model: str, token: str, account: str, data: dict, files: dict):
+    url = API.format(account=account, model=model)
+    return httpx.post(url, headers={"Authorization": f"Bearer {token}"}, data=data, files=files, timeout=TIMEOUT)
+
+
+def _draw_on(model: str, start: int, data: dict, files: dict) -> tuple[bytes | None, str]:
+    """One model on every live account, two passes. (image, '') or (None, last error)."""
+    last = ""
     for attempt in range(2):
-        for token, account in _accounts():
-            url = API.format(account=account, model=config.CF_IMAGE_MODEL)
+        accounts = _accounts(model, start)
+        if not accounts:
+            return None, last or "daily free allocation used on every account"
+        transient = False
+        for token, account in accounts:
             try:
-                r = httpx.post(url, headers={"Authorization": f"Bearer {token}"}, data=data, files=files, timeout=TIMEOUT)
+                r = _post(model, token, account, data, files)
             except httpx.HTTPError as e:
-                last = f"request failed: {e}"
+                last, transient = f"request failed: {e}", True
                 continue
             if r.status_code == 200:
-                return _image_of(r)
+                return _image_of(r), ""
             code, msg = _error(r)
             last = f"HTTP {r.status_code} code {code}: {msg}"
             if code == _FLAGGED_CODE or "flagged" in msg:
                 raise RuntimeError(f"cloudflare image flagged by the safety filter: {msg}")
-            if r.status_code in _ROTATE or code == _QUOTA_CODE:
-                if code == _QUOTA_CODE or "allocation" in msg.lower():
-                    _rested[account] = _today()
+            if code == _QUOTA_CODE or "allocation" in msg.lower():
+                _rested[(account, model)] = _today()
+                log.warning("cloudflare account %s spent on %s for today", account[-6:], model)
                 continue
-            if r.status_code < 500:
-                raise RuntimeError(f"cloudflare image {last}")
-        time.sleep(2 + attempt * 3)
-    raise RuntimeError(f"cloudflare image failed on every account: {last}")
+            if r.status_code in _ROTATE or r.status_code >= 500:
+                transient = True
+                continue
+            raise RuntimeError(f"cloudflare image {last}")
+        if attempt == 0 and transient:
+            time.sleep(2)
+    return None, last
+
+
+def _draw(prompt: str, size: str, ref: Path | None) -> bytes:
+    if not config.CLOUDFLARE_CREDENTIALS:
+        raise RuntimeError("no Cloudflare account configured (CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID)")
+    w, h = parse_size(size)
+    data = {"prompt": prompt[:MAX_PROMPT], "width": str(_snap16(w)), "height": str(_snap16(h))}
+    files = {"input_image_0": ("ref.png", ref.read_bytes(), "image/png")} if ref else {}
+    start, errors = _turn(), []
+    for model in _models():
+        img, last = _draw_on(model, start, data, files)
+        if img is not None:
+            return img
+        errors.append(f"{model.rsplit('/', 1)[-1]}: {last}")
+        log.warning("cloudflare image %s failed (%s); trying the next model", model, last[:120])
+    if all(not _accounts(m) for m in _models()):
+        raise QuotaExhausted(
+            "cloudflare image: every account has used its daily free allocation on every model "
+            "(resets 00:00 UTC)")
+    raise RuntimeError(f"cloudflare image failed on every account and model: {'; '.join(errors)}")
 
 
 def _fit(raw: bytes, size: str) -> bytes:
@@ -116,8 +174,8 @@ def _fit(raw: bytes, size: str) -> bytes:
 
 def generate(prompt: str, size: str = "1024x1024", ref: str | Path | None = None) -> bytes:
     ref_path = Path(ref) if ref else None
-    if ref_path:
-        prompt = f"{prompt}\n{_REF_LINE}"
+    if ref_path:  # first: the prompt is cut from the end at MAX_PROMPT
+        prompt = f"{_REF_LINE}\n{prompt}"
     return _fit(_draw(prompt, size, ref_path), size)
 
 

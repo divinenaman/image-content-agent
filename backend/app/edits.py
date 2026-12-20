@@ -12,11 +12,15 @@ model the same way generation does: the UPDATED layers render as a wireframe
 leave under the pieces. The pieces stay live layers — nothing is baked.
 """
 import json
+import logging
 import re
 from pathlib import Path
 
 from . import llm
+from .fsutil import atomic_write_text
 from .models import Manifest
+
+log = logging.getLogger("crux.edits")
 
 OPS = {
     "edit",
@@ -212,6 +216,7 @@ def classify_edit(instruction: str, manifest: dict, brand_id: str = "") -> dict:
 
         catalog = store.load_catalog(brand_id) if brand_id else []
     except Exception:
+        log.warning("edit classifier: catalog for %s unavailable", brand_id, exc_info=True)
         catalog = []
     payload = {
         "instruction": instruction,
@@ -254,6 +259,7 @@ def classify_edit(instruction: str, manifest: dict, brand_id: str = "") -> dict:
         if not data:
             raise ValueError("empty classify response")
     except Exception:
+        log.warning("edit classifier failed; using the keyword heuristic", exc_info=True)
         data = _heuristic_edit(instruction)
     return {"ops": _clean_ops(data.get("ops"))}
 
@@ -286,10 +292,7 @@ def load_manifest(path: str | Path) -> dict:
 
 
 def save_manifest(path: str | Path, data: dict) -> str:
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, indent=2, ensure_ascii=False))
-    return str(p)
+    return str(atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False)))
 
 
 def design_path_of(manifest: dict) -> str:
@@ -313,6 +316,7 @@ def refit_text(manifest: dict) -> dict:
     try:
         m = Manifest.model_validate(manifest)
     except Exception:
+        log.warning("refit_text: manifest does not validate; text left as is", exc_info=True)
         return manifest
     bake_text_styles(m)
     return m.model_dump()
@@ -325,6 +329,7 @@ def preview_of(manifest: dict, design_src: str, out_path: Path) -> str:
     try:
         m = Manifest.model_validate(manifest)
     except Exception:
+        log.warning("preview_of: manifest does not validate; no preview rendered", exc_info=True)
         return design_src
     bake_text_styles(m)
     return render_composite(design_src or design_path_of(manifest), m, str(out_path))
@@ -832,7 +837,7 @@ def repaint_background(
 
         grammar = store.load_grammar(brand_id) if brand_id else None
     except Exception:
-        pass
+        log.warning("repaint: grammar for %s unavailable; painting without it", brand_id, exc_info=True)
     prompt = bg_prompt_edit(manifest, intent, grammar, field_overrides=field_overrides)
     ratio = manifest.get("ratio") or "1:1"
     size = {"1:1": "1024x1024", "4:5": "1024x1280", "9:16": "1024x1536", "16:9": "1536x1024"}.get(ratio, "1024x1024")

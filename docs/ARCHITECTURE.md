@@ -27,7 +27,7 @@ flowchart TB
     U(["Creator / judge · browser :5173"]):::ui
 
     subgraph FE["Studio — React + Konva · frontend/src"]
-        ST["StudioPanel — staged trail, fill prompt,<br/>transparent full-layout reference"]:::ui
+        ST["StudioPanel — each build step in order,<br/>fill prompt, reference sent (if any)"]:::ui
         VG["VariantGallery · TrailPanel · PromptBar"]:::ui
         CE["CanvasEditor — live layers (text/image/shape),<br/>drag, rotation, draft chain"]:::ui
     end
@@ -177,6 +177,43 @@ flowchart LR
 - Remedies are **synced back into `brief.placements`** and the composite is
   rebuilt — the manifest, the Konva canvas and the trail all see the fixed state.
 
+## Readability enforced on the painting (current)
+
+The sections above describe earlier readability passes. What runs now, after the
+background is painted and again after the vision review
+(`compose/readable.py::enforce_readability`):
+
+- **Text:** WCAG contrast of the ink against the median paint under its box
+  (target 4.5, or 3.0 for large type). A near miss is closed by darkening or
+  lightening the paint under the text with a heavily feathered mask, using the
+  least strength that reaches the target, and only as far as it stays invisible
+  (5% on flat paint, up to 15% on textured paint: a stronger tone showed as a
+  grey smudge on a pale wall). Past that the ink changes: to a brand colour that
+  reaches the target, else white if white reaches it, else black. Text on a
+  solid card is measured against the card; short bold copy (headline, CTA)
+  keeps its ink down to 2:1 when ink and card are each a brand colour or
+  white/black and at least one is a brand colour (the brand's own pairing:
+  green on a white pill, white on a green pill).
+- **Art:** mean CIE Lab ΔE between the asset's edge and a ring of paint around
+  it. Below 18 it takes a colourway sibling that separates, else a thin sticker
+  outline (`style.outline = {color, width}`), drawn as a dilated silhouette by the
+  composite, the preview and the canvas editor alike.
+- **Logo:** the colourway that contrasts with the paint (`fit_logo_colorway`).
+
+Layout-first also gets a composition line in the painter's prompt (the focal
+subject lives in the part of the canvas the copy leaves most open; the copy
+areas stay open background), and after painting, copy that landed on busy
+paint moves as one block to the calmest open spot (`layout/onbg.py::settle_copy`).
+Title case keeps words that already have a capital (AI, iOS, NEW).
+
+When no vision judge answers, the winner is the design that measures best
+(copy contrast, calm paint under the copy, copy clear of art and logo:
+`layout/pick.py::measure`), never simply the first.
+
+No reference image carries glows, hazes or tone blobs: models reproduced them
+as spots. Which reference (if any) a model gets is set per image backend by
+`config.image_profile()`; see docs/WORKFLOW.md.
+
 ## The layout-first contract (fidelity core)
 
 1. **Classify** (`ingest/groups.py`) — every asset is `element` (placeable: logo,
@@ -191,8 +228,10 @@ flowchart LR
    **smallest** overlapping field (most specific wins).
 3. **Wireframe** (`layout/canvas.py::render_layout`) — the proof renders every
    foreground piece (brand-font text in its planned colour, exact PNGs, and all
-   shapes) at its final position over a transparent canvas. This is also the
-   **reference image** for the fill; the studio shows transparency with a checkerboard.
+   shapes) at its final position over a transparent canvas. It is the studio's
+   "layout" step (on mid-tone checks); it is no longer sent to the image model —
+   the reference is now art and logo only on white (see "Readability enforced on
+   the painting (current)").
 4. **Fill** (`compose/fill.py`) — `llm.edit_image(prompt, wireframe, strength=0.8)`
    paints the **background around the mapped foreground** as one scene (people,
    products, environments, illustration accents are all drawable). The prompt
@@ -294,11 +333,9 @@ backend/app/
   fidelity/render.py    manifest → flattened preview (rotation passthrough, hollow-stroke aware)
   ingest/               pipeline · classify (element|reference + colorway) · groups · quality · fonts · verify
   imutil.py             SVG → PNG (cairosvg → qlmanage)
-  archive/              the old generate-then-strip path (wireframe/composer/critic/
-                        layout_tune/textfit/match) — reference only, never imported
 frontend/src/
   pages/                Brands · BrandHome (assets) · Jobs · Create · Job (trail) · Edit
-  components/           StudioPanel (staged trail + fill prompt + transparent full-layout reference) ·
+  components/           StudioPanel (build steps in real order via lib/studioSteps + fill prompt + reference sent) ·
                         CanvasEditor (Konva: raster/shape/image/text, rotation, noPaint) ·
                         VariantGallery (final composites) · TrailPanel · PromptBar · JudgeDiffPanel
   api.js                REST client + workspace file URLs
@@ -322,8 +359,8 @@ workspace/              runtime data (brand kits under assets/ — not shipped; 
   image path reads as "everything is fine") — known footgun, flagged for hardening.
 - Sizes: fill canvases 1024²-class per ratio; boxes normalized `[x,y,w,h]`
   fractions in specs, px `[x,y,w,h]` in manifest layers.
-- The archived generate-then-strip path lives under `app/archive/` for reference
-  (re-skin of pre-existing flat designs is out of scope for the layout-first path).
+- The old generate-then-strip path was removed (it is in git history before this change);
+  re-skin of pre-existing flat designs is out of scope for the layout-first path.
 
 ## Update log
 

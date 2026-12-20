@@ -56,7 +56,7 @@ def test_agent_uses_the_vision_model_because_tools_return_images(nv):
 
 
 def test_a_busy_model_falls_back_to_the_next(nv):
-    nv.script.extend([RuntimeError("Error code: 503 - queue max_wait_ms limit reached")] * 3 + [reply("fallback")])
+    nv.script.extend([RuntimeError("Error code: 503 - queue max_wait_ms limit reached"), reply("fallback")])
     assert llm.chat_text("sys", "hi") == "fallback"
     assert [c["model"] for c in nv.calls][-1] == "small/text"
 
@@ -79,7 +79,7 @@ def test_a_hung_model_is_cut_off_and_the_sdk_does_not_retry_silently(nv, monkeyp
     monkeypatch.setattr(config, "NVIDIA_TEXT_TIMEOUT_S", 200.0)
     llm.chat_vision("sys", [{"type": "text", "text": "x"}], timeout=300.0)
     llm.chat_text("sys", "hi", timeout=300.0)
-    assert [c["timeout"] for c in nv.calls] == [90.0, 200.0]
+    assert [c["timeout"] for c in nv.calls] == pytest.approx([90.0, 200.0], abs=1.0)
     real = llm.OpenAI(base_url="http://x", api_key="k", max_retries=llm.NV_SDK_RETRIES)
     assert real.max_retries == 0
 

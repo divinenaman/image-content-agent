@@ -9,7 +9,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import edits, store
+from . import edits, jobguard, store
 from .layout.refine import refine_manifest
 from .models import EditDraft, Job, Variant
 
@@ -48,14 +48,9 @@ def create_autofix_draft(brand_id: str, job_id: str, parent: str) -> EditDraft:
     if not parent_draft or not parent_draft.manifest:
         raise ValueError(f"draft '{parent}' not found")
 
-    n = sum(1 for e in job.edits if e.id.startswith("edit-")) + 1
-    draft = EditDraft(id=f"edit-{n}", parent=parent, instruction=LABEL, kind="autofix",
-                      status="running", created=time.time())
+    draft = _add_running_draft(brand_id, job_id, parent)
     edir = store.job_dir(brand_id, job_id) / "edits" / draft.id
     edir.mkdir(parents=True, exist_ok=True)
-    job.edits.append(draft)
-    job.status = "editing"
-    store.save_job(brand_id, job)
 
     manifest = edits.load_manifest(parent_draft.manifest)
     variant = variant_of(job, parent)
@@ -77,10 +72,26 @@ def create_autofix_draft(brand_id: str, job_id: str, parent: str) -> EditDraft:
     edits.save_manifest(mpath, new_manifest)
     image = edits.preview_of(new_manifest, bg, edir / "preview.png") or parent_draft.image
 
-    job = store.load_job(brand_id, job_id)
-    draft = next(e for e in job.edits if e.id == draft.id)
-    draft.notes = notes or ["no change needed"]
-    draft.manifest, draft.image, draft.status = str(mpath), image, "done"
-    job.status, job.error = "done", ""
-    store.save_job(brand_id, job)
-    return draft
+    # merge only this draft's fields into the job as it is now (never a stale snapshot)
+    return jobguard.finish_edit(brand_id, job_id, draft.id, "done", notes=notes or ["no change needed"],
+                                manifest=str(mpath), image=image, status="done")
+
+
+def _add_running_draft(brand_id: str, job_id: str, parent: str) -> EditDraft:
+    """Add a running draft with a unique id under the job's lock (the API has
+    already claimed the job as editing)."""
+    out: dict = {}
+
+    def add(job: Job) -> None:
+        taken = {e.id for e in job.edits}
+        edit_id = jobguard.new_edit_id()
+        while edit_id in taken:
+            edit_id = jobguard.new_edit_id()
+        out["draft"] = EditDraft(id=edit_id, parent=parent, instruction=LABEL, kind="autofix",
+                                 status="running", created=time.time())
+        job.edits.append(out["draft"])
+        job.status = "editing"
+
+    if store.mutate_job(brand_id, job_id, add) is None:
+        raise ValueError("job not found")
+    return out["draft"]

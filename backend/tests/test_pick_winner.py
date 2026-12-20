@@ -26,7 +26,7 @@ def test_the_judge_picks_by_number_and_sees_every_design(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "chat_vision", vision)
     win, why = pick.pick_winner(variants(tmp_path), use_case="flyer")
     assert win.id == "v3" and "focal" in why
-    assert seen["images"] == 3 and "3-second" in seen["system"]
+    assert seen["images"] == 3 and "distinctiveness" in seen["system"]
 
 
 def test_a_broken_answer_falls_back_to_the_first_design(tmp_path, monkeypatch):

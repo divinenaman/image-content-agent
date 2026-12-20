@@ -1,9 +1,14 @@
 from pathlib import Path
+import hashlib
+import json
 import logging
+import os
+import tempfile
 import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from types import SimpleNamespace
 
 from . import config, llm, store
 from .brief.contact import build_contact_sheet
@@ -115,7 +120,7 @@ def _design_concepts(job: Job, grammar, n_var: int) -> list[Cohort]:
     for attempt in range(2):
         try:
             cohorts = plan_cohorts_llm(job.brand_id, job.use_case, grammar, n=n_var, folder=job.folder,
-                                       trajectories=config.TRAJECTORIES, ratio=job.ratio,
+                                       trajectories=config.image_profile()["trajectories"], ratio=job.ratio,
                                        typeset=job.typeset or _brand_typeset(job.brand_id))
         except Exception as e:
             _log(job, f"design planning failed ({str(e)[:80]})")
@@ -124,7 +129,8 @@ def _design_concepts(job: Job, grammar, n_var: int) -> list[Cohort]:
         _log(job, "no usable concept — asking the creative director again")
     cohorts = [c for c in cohorts if c.placements]
     if not cohorts:
-        raise RuntimeError("the planner returned no usable concept (no brand elements, or the model is unavailable)")
+        raise RuntimeError("the planner returned no usable concept (the design model did not answer with a usable "
+                           "design; see the job log)")
     return cohorts
 
 
@@ -133,14 +139,18 @@ def _brand_typeset(brand_id: str) -> str:
     return brand.typeset if brand else "brand"
 
 
-def _settle_layout(brief: Brief, brand_id: str) -> list[str]:
+def _settle_layout(brief: Brief, brand_id: str, known_fails: set[str] | None = None) -> list[str]:
     """The design system (grid, margins, type sizes, pill hug, logo spot), the
     hard failures fixed, then the system again: the layout that gets painted.
+    Failures in `known_fails` (left over when this plan was settled before) do
+    not go back to the LLM: it already could not fix them.
     Mutates brief; returns notes for the job log."""
     from .layout import system
-    from .layout.judge import fix_collisions
+    from .layout.judge import fix_collisions, hard_failures
 
     brief.placements = system.apply(brief, brand_id=brand_id).placements
+    if known_fails is not None and set(hard_failures(brief)) <= known_fails:
+        return []
     fixed, notes = fix_collisions(brief, store.load_catalog(brand_id))
     if fixed is not brief:
         brief.placements, brief.bg_fields = fixed.placements, fixed.bg_fields
@@ -148,21 +158,89 @@ def _settle_layout(brief: Brief, brand_id: str) -> list[str]:
     return notes
 
 
+SETTLED_FILE = "settled_plans.json"  # per plan: the settled layout's signature and its leftover failures
+
+
+def _plan_signature(c: Cohort) -> str:
+    body = json.dumps([[p.model_dump() for p in c.placements], [f.model_dump() for f in c.bg_fields or []]],
+                      sort_keys=True, default=str)
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def _read_settled(jdir: Path) -> dict:
+    path = Path(jdir) / SETTLED_FILE
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as e:  # a corrupt note only costs one extra fix call
+        log.warning("settled plans note unreadable (%s)", e)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _remember_settled(jdir: Path, c: Cohort, fails: list[str]) -> None:
+    with _lock:
+        data = _read_settled(jdir)
+        data[c.id] = {"sig": _plan_signature(c), "fails": list(fails)}
+        _write_atomic(Path(jdir) / SETTLED_FILE, json.dumps(data))
+
+
+def _settled_fails(jdir: Path, c: Cohort) -> set[str] | None:
+    """The failures this plan was left with when it was settled, or None when
+    it was never settled or has been edited since."""
+    rec = _read_settled(jdir).get(c.id)
+    if not isinstance(rec, dict) or rec.get("sig") != _plan_signature(c):
+        return None
+    return set(rec.get("fails") or [])
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write to a temp file beside `path`, then swap it in: a reader never
+    sees half a file."""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _settle_one(job: Job, c: Cohort) -> tuple[list[str], Brief | None]:
+    """(notes, settled brief or None when the raw plan stays)."""
+    brief = _cohort_to_brief(job, c.model_copy(deep=True))
+    try:
+        return _settle_layout(brief, job.brand_id), brief
+    except Exception as e:  # the raw plan is still a usable plan
+        return [f"layout system skipped ({str(e)[:60]})"], None
+
+
 def settle_plans(job: Job) -> None:
-    """Run the layout system on each layout-first plan, so the plan the user
-    reviews is the layout that will be painted (not the planner's raw boxes).
-    Background-first plans are placed on their painting, so they stay as planned."""
-    for c in job.plans:
-        if c.trajectory == "bg":
-            continue
-        brief = _cohort_to_brief(job, c.model_copy(deep=True))
-        try:
-            for n in _settle_layout(brief, job.brand_id):
-                _log(job, f"{c.name}: {n}")
-        except Exception as e:  # the raw plan is still a usable plan
-            _log(job, f"{c.name}: layout system skipped ({str(e)[:60]})")
+    """Run the layout system on each layout-first plan (in parallel), so the
+    plan the user reviews is the layout that will be painted (not the planner's
+    raw boxes). Background-first plans are placed on their painting, so they
+    stay as planned."""
+    from .layout.judge import hard_failures
+
+    todo = [c for c in job.plans if c.trajectory != "bg"]
+    if not todo:
+        return
+    with ThreadPoolExecutor(max_workers=len(todo)) as pool:
+        results = list(pool.map(lambda c: _settle_one(job, c), todo))
+    jdir = store.job_dir(job.brand_id, job.id)
+    for c, (notes, brief) in zip(todo, results):  # in plan order
+        for n in notes:
+            _log(job, f"{c.name}: {n}")
+        if brief is None:
             continue
         c.placements, c.bg_fields = brief.placements, brief.bg_fields
+        try:
+            _remember_settled(jdir, c, hard_failures(brief))
+        except (OSError, ValueError) as e:  # without the note the plan is only checked again
+            _log(job, f"{c.name}: settled note skipped ({str(e)[:60]})")
 
 
 def plan_job(job_id: str, brand_id: str) -> Job:
@@ -245,6 +323,9 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         except OSError as e:
             _log(job, f"{vid}: stage note skipped ({e})")
 
+    ctx = SimpleNamespace(job=job, bid=bid, jdir=jdir, grammar=grammar, stage=_stage)
+    review_flags: dict[str, dict] = {}  # per variant: the review's painting flags, for the pick
+
     def run_variant(i: int, cohort: Cohort) -> Variant:
         vid = f"{job.id}_v{i+1}"
         _stage(vid, "choosing brand assets")
@@ -285,24 +366,8 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         painted = False
         if brief.trajectory == "bg":
             try:
-                from .compose.bgfirst import scene_prompt
-                from .compose.fill import _size_str
-                from .layout import onbg
-
-                prompt = scene_prompt(brief, grammar, brand_id=bid)
-                _stage(vid, "painting the scene")
-                bg.write_bytes(llm.generate_image(prompt, size=_size_str(brief.ratio)))
-                variant.fill_prompt, variant.ref_image = prompt, ""
+                _paint_scene_and_place(ctx, vid, variant, brief, bg, str(contact))
                 painted = True
-                _stage(vid, "art director placing the design on the painting")
-                placed, how = None, "calm-area search"
-                try:
-                    placed = onbg.vision_place(str(bg), brief, store.load_catalog(bid), sheet=str(contact))
-                    how = "vision art director" if placed else how
-                except Exception as e:  # the calm-area search still places it
-                    _log(job, f"{vid}: vision layout skipped ({str(e)[:60]})")
-                brief.placements = placed or onbg.place(str(bg), brief)
-                _log(job, f"{vid}: background-first — scene painted ({brief.trend or 'no trend'}), layout set on it by the {how}")
             except Exception as e:  # fall back to the layout-first way for this variant
                 _log(job, f"{vid}: background-first failed ({str(e)[:80]}) — layout-first instead")
                 brief.trajectory = variant.trajectory = "layout"
@@ -311,7 +376,10 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         #    hard failures (hidden or overlapping text) fixed, then the system again ──
         _stage(vid, "design system: grid, type scale, spacing")
         try:
-            for n in _settle_layout(brief, bid):
+            # an approved plan settled at planning time keeps the failures the LLM
+            # could not fix then; only new ones are worth another fix call
+            known = _settled_fails(jdir, cohort) if job.plans and brief.trajectory != "bg" else None
+            for n in _settle_layout(brief, bid, known_fails=known):
                 _log(job, f"{vid}: {n}")
             if job.plans and i < len(job.plans) and brief.trajectory != "bg":
                 with _lock:  # the plan card shows the layout that was actually painted
@@ -324,6 +392,7 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         proof = jdir / f"{vid}_layout.png"
         _log(job, f"{vid}: wireframe — {len(brief.placements)} pieces on the blank canvas")
         render_layout(brief, proof, brand_id=bid, mode="proof")
+        variant.layout_image = str(proof)  # every piece, transparent: the Studio's "layout" step
         _trail(
             job,
             "layout",
@@ -339,11 +408,11 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         def capture_fill_request(prompt: str, reference: str) -> None:
             variant.fill_prompt = prompt
             variant.ref_image = reference
-            variant.layout_image = reference
             variant.fill_model = config.image_model_label()
 
         if not painted:
             _stage(vid, "painting the background around the layout")
+        ghosted: list[str] = []  # copy blocks whose lettering the painter painted
         try:
             if painted:
                 raise _AlreadyPainted
@@ -353,6 +422,10 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
             variant.fill_prompt = f_prompt
             variant.ref_image = f_ref
             variant.fill_error = ""
+            ghosted = _painted_copy(job, vid, str(bg), brief, bid, jdir)
+            if ghosted and config.image_profile()["reference"] == "full":
+                ghosted = _refill_without_copy(job, vid, variant, brief, bg, bid, jdir, capture_fill_request, ghosted)
+            _settle_copy(job, vid, str(bg), brief)
         except _AlreadyPainted:
             pass  # background-first: the scene is already on disk
         except Exception as e:
@@ -369,33 +442,28 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
                 d.rectangle([x, y, x + w, y + h], fill=_field_fill(f))
             im.save(bg)
 
-        # ── the logo in the colourway that reads on the painting (a brand rule) ──
-        try:
-            from .compose.backing import fit_logo_colorway
-
-            swaps = fit_logo_colorway(str(bg), brief, store.load_catalog(bid))
-            for n in swaps:
-                _log(job, f"{vid}: {n}")
-            if swaps:  # redraw the selected-assets sheet with the colourway that ships
-                build_contact_sheet(bid, brief, jdir / f"{vid}_contact.png")
-        except Exception as e:  # measurement must never sink the variant
-            _log(job, f"{vid}: logo colourway check skipped ({str(e)[:60]})")
+        # ── the logo in the colourway that reads on the painting (a brand rule),
+        #    then the readability pass (ink, colourway, small moves, outlines) ──
+        _logo_colorway(job, vid, str(bg), brief, bid, contact)
+        _readability_pass(job, vid, str(bg), brief, bid)
 
         # ── review on the painting (both trajectories): a vision judge compares
         #    the render with the plan and fixes placement and readability (move,
-        #    resize, drop, text colour, pill fill), up to MAX_JUDGE_ROUNDS times ──
+        #    resize, drop, text colour, pill fill), up to MAX_JUDGE_ROUNDS times;
+        #    it also flags painted lettering and artefacts in the painting ──
         _stage(vid, "art director reviewing placement and readability")
-        try:
-            from .layout.refine import refine
-
-            for n in refine(
-                str(bg), brief, store.load_catalog(bid), jdir, vid, brief.trajectory or "layout",
-                render=lambda b, br, out: render_composite(b, br, out, brand_id=bid),
-                sheet=str(contact),
-            ):
-                _log(job, f"{vid}: {n}")
-        except Exception as e:  # the placement as it stands is still usable
-            _log(job, f"{vid}: placement review skipped ({str(e)[:60]})")
+        flags = _review(ctx, vid, str(bg), brief, str(contact))
+        if ghosted:  # measured in code: the painting carries the copy's lettering
+            flags = {**flags, "lettering": True}
+        _readability_pass(job, vid, str(bg), brief, bid)
+        reason = _repaint_reason(flags)
+        if reason:  # once: a clean scene with no reference, the pieces placed on it
+            try:
+                flags = _repaint_clean(ctx, vid, variant, brief, bg, str(contact), reason)
+            except Exception as e:  # the first painting is still usable
+                _log(job, f"{vid}: repaint failed ({str(e)[:80]}) — keeping the first painting")
+        with _lock:
+            review_flags[vid] = flags
 
         # ── composite: generated image at the bottom, real pieces on top ──
         img = jdir / f"{vid}_design.png"
@@ -445,7 +513,7 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
     job.status = "selecting"
     from .layout.pick import pick_winner
 
-    winner, why = pick_winner(ok, use_case=job.use_case)
+    winner, why = pick_winner(ok, use_case=job.use_case, flags=review_flags)
     job.selected = winner.id
     _log(job, f"selected {winner.id} ({winner.trajectory}-first) — {why[:120]}")
     if len({v.trajectory for v in ok}) > 1 and not why.startswith("judge unavailable"):
@@ -457,7 +525,7 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
     bg = winner.history[0] if winner.history else str(jdir / f"{winner.id}_bg.png")
     manifest = build_manifest(bid, job.id, winner.id, bg, winner.brief)
     manifest_path = jdir / "manifest.json"
-    manifest_path.write_text(manifest.model_dump_json(indent=2))
+    _write_atomic(manifest_path, manifest.model_dump_json(indent=2))
     job.edits = [
         EditDraft(
             id="generated",
@@ -540,6 +608,162 @@ def run_full(brand_id: str, use_case: str, ratio: str = "1:1", folder: str = "")
     return run_job(job.id, brand_id, ratio)
 
 
+def _paint_scene_and_place(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, contact: str) -> str:
+    """Background-first: paint the strategy-led scene with no reference (clean
+    by construction), then set the layout on it (vision art director, or the
+    calm-area search). Raises when the painting fails; returns how it was placed."""
+    from .compose.bgfirst import scene_prompt
+    from .compose.fill import _size_str
+    from .layout import onbg
+
+    prompt = scene_prompt(brief, ctx.grammar, brand_id=ctx.bid)
+    ctx.stage(vid, "painting the scene")
+    Path(bg).write_bytes(llm.generate_image(prompt, size=_size_str(brief.ratio)))
+    variant.fill_prompt, variant.ref_image = prompt, ""
+    variant.fill_model = config.image_model_label()
+    ctx.stage(vid, "art director placing the design on the painting")
+    placed, how = None, "calm-area search"
+    try:
+        placed = onbg.vision_place(str(bg), brief, store.load_catalog(ctx.bid), sheet=contact)
+        how = "vision art director" if placed else how
+    except Exception as e:  # the calm-area search still places it
+        _log(ctx.job, f"{vid}: vision layout skipped ({str(e)[:60]})")
+    brief.placements = placed or onbg.place(str(bg), brief)
+    _log(ctx.job, f"{vid}: background-first — scene painted ({brief.trend or 'no trend'}), layout set on it by the {how}")
+    return how
+
+
+def _logo_colorway(job: Job, vid: str, bg: str, brief: Brief, bid: str, contact: Path | str) -> None:
+    """Each logo in the colourway that reads on the painting (a brand rule)."""
+    try:
+        from .compose.backing import fit_logo_colorway
+
+        swaps = fit_logo_colorway(bg, brief, store.load_catalog(bid))
+        for n in swaps:
+            _log(job, f"{vid}: {n}")
+        if swaps:  # redraw the selected-assets sheet with the colourway that ships
+            build_contact_sheet(bid, brief, Path(contact))
+    except Exception as e:  # measurement must never sink the variant
+        _log(job, f"{vid}: logo colourway check skipped ({str(e)[:60]})")
+
+
+def _painted_copy(job: Job, vid: str, bg: str, brief: Brief, bid: str, jdir: Path) -> list[str]:
+    """Copy blocks whose lettering the painter painted (compose.ghost). Never raises."""
+    from .compose.ghost import painted_copy
+
+    try:
+        found = painted_copy(bg, brief, brand_id=bid, workdir=jdir)
+    except Exception as e:  # the painting is still usable; the review still looks
+        _log(job, f"{vid}: painted-copy check skipped ({str(e)[:80]})")
+        return []
+    if found:
+        _log(job, f"{vid}: the painting carries the copy's lettering ({', '.join(found)})")
+    return found
+
+
+def _refill_without_copy(job: Job, vid: str, variant: Variant, brief: Brief, bg: Path, bid: str, jdir: Path,
+                         capture, ghosted: list[str]) -> list[str]:
+    """The full-layout painter copied the copy: paint again, layout-first, with
+    the art-only reference (no copy shown). Keeps the first painting when that
+    fails. Returns what is still painted."""
+    _log(job, f"{vid}: painting again with the art-only reference (the copy is not shown)")
+    try:
+        _, f_prompt, f_ref = fill_background(brief, bg, brand_id=bid, workdir=jdir, on_prepared=capture,
+                                             reference="art")
+    except Exception as e:  # the first painting stays; the clean repaint after review handles it
+        _log(job, f"{vid}: art-only repaint failed ({str(e)[:80]})")
+        return ghosted
+    variant.fill_prompt, variant.ref_image = f_prompt, f_ref
+    return _painted_copy(job, vid, str(bg), brief, bid, jdir)
+
+
+def _settle_copy(job: Job, vid: str, bg: str, brief: Brief) -> list[str]:
+    """Layout-first: copy the painter covered with busy detail moves as one
+    block to calm open paint (onbg.settle_copy). Never raises."""
+    from .layout.onbg import settle_copy
+
+    try:
+        notes = settle_copy(bg, brief)
+    except Exception as e:  # the layout as planned is still usable
+        _log(job, f"{vid}: copy check skipped ({str(e)[:80]})")
+        return []
+    for n in notes:
+        _log(job, f"{vid}: {n}")
+    return notes
+
+
+def _readability_fn():
+    """compose.readable.enforce_readability, or None while that module is missing."""
+    import importlib
+    import importlib.util
+
+    name = f"{__package__}.compose.readable"
+    if importlib.util.find_spec(name) is None:
+        return None
+    return importlib.import_module(name).enforce_readability
+
+
+def _readability_pass(job: Job, vid: str, bg: str, brief: Brief, bid: str) -> list[str]:
+    """Make every piece read on the painting (may reshape the painting's tone
+    in place and adjust ink, colourway, small moves, outlines). Never raises."""
+    try:
+        fn = _readability_fn()
+        if fn is None:
+            return []
+        notes = list(fn(bg, brief, store.load_catalog(bid), list(brief.palette or [])) or [])
+    except Exception as e:  # the design as it stands is still usable
+        _log(job, f"{vid}: readability skipped ({str(e)[:80]})")
+        return []
+    for n in notes:
+        _log(job, f"{vid}: {n}")
+    return notes
+
+
+def _review(ctx, vid: str, bg: str, brief: Brief, contact: str, rounds: int | None = None) -> dict:
+    """The vision review (placement + readability); its painting flags."""
+    from .layout.refine import refine
+
+    try:
+        notes = refine(
+            bg, brief, store.load_catalog(ctx.bid), ctx.jdir, vid, brief.trajectory or "layout",
+            render=lambda b, br, out: render_composite(b, br, out, brand_id=ctx.bid),
+            sheet=contact, rounds=rounds,
+        )
+    except Exception as e:  # the placement as it stands is still usable
+        _log(ctx.job, f"{vid}: placement review skipped ({str(e)[:60]})")
+        return {}
+    for n in notes:
+        _log(ctx.job, f"{vid}: {n}")
+    return dict(getattr(notes, "flags", {}) or {})
+
+
+def _repaint_reason(flags: dict | None) -> str:
+    """Why a reviewed painting must be painted again ("" when it is clean)."""
+    return ", ".join(k for k in ("lettering", "artefacts") if (flags or {}).get(k))
+
+
+def _repaint_clean(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, contact: str, reason: str) -> dict:
+    """Paint a flagged variant again, once: background-first with no reference,
+    the pieces placed on the new scene, then logo colourway, readability and
+    one review round. Returns the new review's flags; raises when painting fails."""
+    _log(ctx.job, f"{vid}: repaint — the review found {reason} in the painting; "
+                  "painting a clean scene background-first, no reference")
+    ctx.stage(vid, "repainting a clean scene")
+    _paint_scene_and_place(ctx, vid, variant, brief, bg, contact)
+    brief.trajectory = variant.trajectory = "bg"
+    variant.fill_error = ""
+    try:
+        for n in _settle_layout(brief, ctx.bid):
+            _log(ctx.job, f"{vid}: {n}")
+    except Exception as e:  # the placement on the painting is still usable
+        _log(ctx.job, f"{vid}: layout system skipped ({str(e)[:60]})")
+    _logo_colorway(ctx.job, vid, str(bg), brief, ctx.bid, contact)
+    _readability_pass(ctx.job, vid, str(bg), brief, ctx.bid)
+    flags = _review(ctx, vid, str(bg), brief, contact, rounds=1)
+    _readability_pass(ctx.job, vid, str(bg), brief, ctx.bid)
+    return flags
+
+
 class _AlreadyPainted(Exception):
     """Background-first variants arrive at the fill step with their scene done."""
 
@@ -581,7 +805,7 @@ def ensure_variant_drafts(brand_id: str, job_id: str) -> None:
             manifest = build_manifest(brand_id, job.id, v.id, bg, v.brief)
             mpath = jdir / "edits" / did / "manifest.json"
             mpath.parent.mkdir(parents=True, exist_ok=True)
-            mpath.write_text(manifest.model_dump_json(indent=2))
+            _write_atomic(mpath, manifest.model_dump_json(indent=2))
             job.edits.append(EditDraft(
                 id=did, parent="", instruction=f"variant {did}" + (" (winner)" if v.id == job.selected else ""),
                 kind="variant", image=v.image, manifest=str(mpath), status="done", created=time.time(),

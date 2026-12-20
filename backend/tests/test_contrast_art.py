@@ -13,6 +13,6 @@ def test_the_painter_hears_each_pieces_colours_and_each_copy_ink(monkeypatch):
                                                                   colors=["#FF7A00", "#C8F000"]))
     b = brief(Placement(kind="image", role="hero", rect=[0.6, 0.1, 0.3, 0.3], asset_id="flame"),
               Placement(kind="text", role="headline", rect=[0.06, 0.1, 0.5, 0.15], content="Hi", style={"color": "#FFFFFF"}))
-    p = fill.fieldmap_prompt(b, None, brand_id="duo")
+    p = fill.bg_prompt(b, None, brand_id="duo")
     assert "#FF7A00" in p and "contrast" in p
-    assert "white" in p.lower() and "dark" in p.lower()  # white copy needs a dark area
+    assert "light copy" in p.lower() and "deep" in p.lower()  # white copy needs a deep area

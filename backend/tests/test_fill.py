@@ -1,5 +1,5 @@
 """Background fill: the image model gets the scene, the brand's art style and a
-reference that carries colour regions only (no text to copy)."""
+reference that carries the brand art only (no text, no colour zones to copy)."""
 from io import BytesIO
 from pathlib import Path
 
@@ -9,6 +9,14 @@ from PIL import Image
 from app import config, llm
 from app.compose import fill
 from app.models import BgField, Brief, CopyBlock, Grammar, Placement
+
+
+def brief_with_art():
+    """brief() plus a free decorative ring low down: something for the art guide to show."""
+    b = brief()
+    b.placements.append(Placement(kind="shape", role="ring", rect=[0.4, 0.6, 0.2, 0.2],
+                                  style={"shape": "circle", "fill": "#FF9600"}))
+    return b
 
 
 def brief():
@@ -40,21 +48,20 @@ def captured(monkeypatch, tmp_path):
         return out.getvalue()
 
     monkeypatch.setattr(llm, "edit_image", edit_image)
-    monkeypatch.setattr(config, "FILL_REFERENCE", "fieldmap")
+    monkeypatch.setattr(config, "IMAGE_BACKEND", "openai")
+    monkeypatch.delenv("FILL_REFERENCE", raising=False)
     return seen
 
 
-def test_the_guide_never_carries_text_or_colour_zone_blocks(captured, tmp_path):
-    fill.fill_background(brief(), tmp_path / "bg.png", workdir=tmp_path)
-    ref = captured["ref"]
-    band = ref.crop((0, 0, 1024, int(0.3 * 1024) - 2))
-    assert all(r == g == b for _, (r, g, b) in band.getcolors(1 << 20))  # only neutral tones: no brand colour
-    from PIL import ImageFilter
-    _e = band.convert('L').filter(ImageFilter.FIND_EDGES)
-    assert max(_e.crop((2, 2, _e.width - 2, _e.height - 2)).getdata()) < 12  # soft haze: no letters or box edges
+def test_the_reference_never_carries_text_or_colour_zone_blocks(captured, tmp_path, monkeypatch):
+    monkeypatch.setenv("FILL_REFERENCE", "art")  # the art guide, whatever the backend's default
+    fill.fill_background(brief_with_art(), tmp_path / "bg.png", workdir=tmp_path)
+    band = captured["ref"].crop((0, 0, 1024, int(0.3 * 1024) - 2))
+    assert band.getcolors() == [(band.width * band.height, (255, 255, 255))]  # blank white: no text, field or haze
 
 
-def test_the_painter_sees_the_placed_artwork_but_never_text_or_logo(captured, tmp_path, monkeypatch):
+def test_the_painter_sees_the_placed_artwork_and_logo_but_never_text(captured, tmp_path, monkeypatch):
+    monkeypatch.setenv("FILL_REFERENCE", "art")  # the art guide, whatever the backend's default
     from app import store
     from app.models import Asset
 
@@ -70,11 +77,9 @@ def test_the_painter_sees_the_placed_artwork_but_never_text_or_logo(captured, tm
                      Placement(kind="image", role="logo", rect=[0.06, 0.88, 0.25, 0.06], asset_id="logo")]
     fill.fill_background(b, tmp_path / "bg.png", brand_id="duo", workdir=tmp_path)
     ref = captured["ref"]
-    r, g_, b_ = ref.getpixel((int(0.75 * 1024), int(0.65 * 1024)))
-    assert abs(r - b_) < 25  # none of the fire's colour: nothing to copy
-    assert sum(ref.getpixel((int(0.75 * 1024), int(0.8 * 1024)))) < 3 * 0xD9 - 30  # its contact shadow marks the spot
-    assert ref.getpixel((int(0.18 * 1024), int(0.91 * 1024))) == (0xD9, 0xD9, 0xD9)  # the logo is not
-    assert "each soft shadow marks where a real piece of artwork will rest" in captured["prompt"]
+    assert ref.getpixel((int(0.75 * 1024), int(0.65 * 1024))) == (255, 120, 0)  # the art, in its own colours
+    assert ref.getpixel((int(0.18 * 1024), int(0.91 * 1024))) == (0, 200, 0)  # the logo
+    assert ref.getpixel((int(0.5 * 1024), int(0.15 * 1024))) == (255, 255, 255)  # never the headline
 
 
 def test_the_painter_is_told_what_sits_on_top_and_where(monkeypatch):
@@ -84,12 +89,14 @@ def test_the_painter_is_told_what_sits_on_top_and_where(monkeypatch):
     monkeypatch.setattr(store, "get_asset", lambda b, aid: Asset(id=aid, name="streak flame", kind="charm", png="f.png"))
     b = brief()
     b.placements.append(Placement(kind="image", role="hero", rect=[0.55, 0.1, 0.4, 0.4], asset_id="flame"))
-    p = fill.fieldmap_prompt(b, None, brand_id="duo")
+    p = fill.bg_prompt(b, None, brand_id="duo")
     assert "streak flame" not in p and "top right" in p  # the spot is described, the art never named
     assert "empty, uncluttered spot" in p  # the scene leaves a setting for the placed art
     assert "copy" in p and "top" in p  # the headline zone is described too
 
 
-def test_the_fieldmap_prompt_explains_the_reference(captured, tmp_path):
-    fill.fill_background(brief(), tmp_path / "bg.png", workdir=tmp_path)
-    assert "Input image 0 is the canvas plan" in captured["prompt"] and "dark" in captured["prompt"]  # white copy zone
+def test_the_prompt_explains_the_reference_and_the_copy_tone(captured, tmp_path, monkeypatch):
+    monkeypatch.setenv("FILL_REFERENCE", "art")  # the art guide, whatever the backend's default
+    fill.fill_background(brief_with_art(), tmp_path / "bg.png", workdir=tmp_path)
+    assert "attached image shows only the brand artwork" in captured["prompt"]
+    assert "light copy sits there: keep it deep" in captured["prompt"]  # white copy needs a deep area

@@ -112,3 +112,15 @@ def test_the_plan_discloses_design_language_composition_colours_and_reasons(monk
     assert c.composition == "Headline top, flame centre, CTA bottom."
     assert c.palette_roles == [{"hex": "#58CC02", "use": "CTA pill"}]
     assert c.placements[0].why == "the promise reads first"
+
+
+def test_a_brand_with_no_assets_still_gets_a_design(monkeypatch):
+    """A new brand (no logo, no kit yet) designs from the request: type,
+    shapes and a painted scene. It used to return nothing without calling the
+    model, so every retry failed the same way at once."""
+    monkeypatch.setattr(store, "query_assets", lambda *a, **k: [])
+    text_only = {**DESIGN, "placements": [DESIGN["placements"][0]]}
+    monkeypatch.setattr(llm, "chat_text", lambda system, user, **k: json.dumps(text_only))
+    out = fastplan.plan_cohorts_llm("brekka", "Christmas story for our cafe", Grammar(brand="Brekka"), n=1, seed=1)
+    assert len(out) == 1 and out[0].copy.headline == "Five minutes. Every day."
+    assert all(p.kind != "image" for p in out[0].placements)

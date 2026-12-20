@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
-import CanvasEditor from "../components/CanvasEditor";
 import { fileUrl } from "../lib/fileUrl";
 import { zoomProps } from "../lib/zoom";
+
+const CanvasEditor = lazy(() => import("../components/CanvasEditor"));
 
 const OP_COLOR = {
   change_text: "#2E7CF6",
@@ -273,7 +274,9 @@ export default function EditPage() {
           </div>
         )}
         <EditRecipe draft={current} />
-        <CanvasEditor job={job} manifest={manifest} variantId={job?.selected} />
+        <Suspense fallback={<div style={{ opacity: 0.55, padding: 40, textAlign: "center" }}>Loading editor…</div>}>
+          <CanvasEditor job={job} manifest={manifest} variantId={job?.selected} />
+        </Suspense>
       </section>
     </div>
   );

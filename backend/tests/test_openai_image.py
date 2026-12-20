@@ -167,6 +167,7 @@ def test_an_unknown_mode_is_refused(oa):
         openai_image.generate("x")
 
 
+@pytest.mark.image_routing
 def test_llm_routes_the_openai_backend(oa, monkeypatch):
     fake = oa()
     llm.generate_image("a scene", size="1536x1024", backend="openai")

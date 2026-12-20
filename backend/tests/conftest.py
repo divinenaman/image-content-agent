@@ -23,3 +23,46 @@ def _isolated_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "GRAMMAR_PATH", ws / "grammar" / "grammar.json")
     monkeypatch.setattr(store, "_migrated", True)  # never migrate during tests
     yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_model_cooldowns():
+    """A vision model cooled down by one test must not be skipped in the next."""
+    from app import llm
+
+    llm.reset_model_cooldowns()
+    yield
+    llm.reset_model_cooldowns()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_image_calls(request, monkeypatch):
+    """A test that does not mock the painter must fail at once, never call a
+    paid image model (a code change once routed unmocked tests to the real one).
+    Tests of the routing itself (marked image_routing) mock the backends instead."""
+    from app import llm
+
+    if request.node.get_closest_marker("image_routing"):
+        return
+
+    def refuse(*a, **k):
+        raise RuntimeError("test reached a real image model: mock llm.generate_image / llm.edit_image")
+
+    monkeypatch.setattr(llm, "generate_image", refuse)
+    monkeypatch.setattr(llm, "edit_image", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_fallback_providers(monkeypatch):
+    """The Google and Cloudflare credentials in .env must never be used by a
+    test: text and vision fall back to them when the primary fails, so a test
+    that wants a fallback sets the credentials itself and mocks the calls."""
+    from app import config
+
+    monkeypatch.setattr(config, "GEMINI_KEY", "")
+    monkeypatch.setattr(config, "CLOUDFLARE_ACCOUNT_ID", "")
+    monkeypatch.setattr(config, "CLOUDFLARE_API_TOKEN", "")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "image_routing: tests llm.generate_image/edit_image routing (backends mocked)")
