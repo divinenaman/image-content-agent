@@ -13,7 +13,7 @@ FONT_SYSTEM = """You identify brand typography from brand-guideline pages.
 Reply ONLY JSON:
 {"headline_font": str, "body_font": str, "weights": [str], "notes": str, "confidence": 0..1}
 Rules:
-- headline_font / body_font = the exact family name shown on the page (e.g. "Xero Sans", "Figtree").
+- headline_font / body_font = the exact family name shown on the page (e.g. "Acme Sans", "Figtree").
 - Empty strings if the page shows no typography info.
 - notes = one short line on weights/usage (e.g. "Bold for headlines, Regular for body")."""
 
@@ -31,6 +31,13 @@ _OPEN_FAMILIES = {
     "work sans": "https://raw.githubusercontent.com/google/fonts/main/ofl/worksans/WorkSans%5Bwght%5D.ttf",
     "dm sans": "https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/DMSans%5Bopsz,wght%5D.ttf",
     "manrope": "https://raw.githubusercontent.com/google/fonts/main/ofl/manrope/Manrope%5Bwght%5D.ttf",
+    # display faces for the type presets (brief/typesets.py)
+    "anton": "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf",
+    "archivo black": "https://raw.githubusercontent.com/google/fonts/main/ofl/archivoblack/ArchivoBlack-Regular.ttf",
+    "dm serif display": "https://raw.githubusercontent.com/google/fonts/main/ofl/dmserifdisplay/DMSerifDisplay-Regular.ttf",
+    "fredoka": "https://raw.githubusercontent.com/google/fonts/main/ofl/fredoka/Fredoka%5Bwdth,wght%5D.ttf",
+    "yellowtail": "https://raw.githubusercontent.com/google/fonts/main/apache/yellowtail/Yellowtail-Regular.ttf",
+    "alfa slab one": "https://raw.githubusercontent.com/google/fonts/main/ofl/alfaslabone/AlfaSlabOne-Regular.ttf",
 }
 
 _FONT_DIRS = [
@@ -47,21 +54,35 @@ def _norm(name: str) -> str:
     return re.sub(r"\s+", " ", (name or "").strip().lower())
 
 
+_STYLE_SUFFIX = re.compile(r"(regular|bold|medium|light|black|italic|semibold|extrabold|thin|variable|variablefont|vf)$")
+
+
+def _family_of(stem: str) -> str:
+    """'Inter-Regular' / 'Inter[opsz,wght]' / 'Inter_Variable' -> 'inter'."""
+    base = re.sub(r"(\[.*?\]|%5b.*)", "", stem.lower())
+    base = re.sub(r"[^a-z0-9]", "", base)
+    while True:
+        cut = _STYLE_SUFFIX.sub("", base)
+        if cut == base or not cut:
+            return base
+        base = cut
+
+
 def find_font_file(family: str) -> str | None:
-    """Locate a font file matching the family name across known dirs."""
-    fam = _norm(family)
-    if not fam:
+    """Locate a font file whose family is `family`: an exact family match first,
+    then a file whose family starts with it ('DM Sans' -> 'DMSans-Medium'). A
+    name merely CONTAINING it never matches ('Inter' is not 'SignPainter')."""
+    token = re.sub(r"[^a-z0-9]", "", _norm(family))
+    if not token:
         return None
-    token = fam.replace(" ", "")
-    for d in _FONT_DIRS:
-        if not d or not Path(d).is_dir():
-            continue
-        for p in sorted(Path(d).rglob("*")):
-            if p.suffix.lower() not in (".ttf", ".otf", ".ttc", ".woff2"):
-                continue
-            n = _norm(p.stem)
-            if token in n.replace(" ", "") or n.replace(" ", "") in token:
-                return str(p)
+    files = [p for d in _FONT_DIRS if d and Path(d).is_dir() for p in sorted(Path(d).rglob("*"))
+             if p.suffix.lower() in (".ttf", ".otf", ".ttc", ".woff2")]
+    for p in files:
+        if _family_of(p.stem) == token:
+            return str(p)
+    for p in files:
+        if _family_of(p.stem).startswith(token):
+            return str(p)
     return None
 
 

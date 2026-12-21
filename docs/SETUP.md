@@ -12,16 +12,33 @@ CF_ACCOUNT_ID=<cloudflare account>  # pixel work: flux-1-schnell generate + sd1.
 CF_KEY=<cloudflare api token>
 ```
 
-Optional overrides (defaults work for the hackathon endpoints):
+Optional overrides:
 
 ```bash
-DEEPSEEK_PRO_BASE=https://crux-hackathon-swe.openai.azure.com/openai/v1/
-DEEPSEEK_FLASH_BASE=https://crux-hackathon-eus2.openai.azure.com/openai/v1/
-DEEPSEEK_PRO_MODEL=DeepSeek-V4-Pro
-DEEPSEEK_FLASH_MODEL=DeepSeek-V4.1-Flash
 IMAGE_MODEL=gpt-image-2
 WORKSPACE_DIR=./workspace
 ```
+
+OpenAI GPT image backend (paints backgrounds and edits with `gpt-image-2.5-flare`):
+
+```bash
+IMAGE_BACKEND=openai
+OPENAI_IMAGE_KEY=<openai api key>
+OPENAI_IMAGE_MODEL=gpt-image-2.5-flare   # default: the cheapest GPT image model
+OPENAI_IMAGE_MODE=direct              # or "batch"
+# batch only: draws arriving within the window go out as ONE Batch API job
+# (about half the price; results can take up to OpenAI's 24 h window)
+OPENAI_BATCH_WINDOW_S=3
+OPENAI_BATCH_POLL_S=15
+OPENAI_BATCH_TIMEOUT_S=86400          # cancel the batch and fail the draws after this
+```
+
+Terminal logs: `./dev.sh` at the repo root runs both servers and prints each job
+step, stage, LLM call and image call with its duration. `LOG_LEVEL` (default
+`INFO`) sets the level; `LOG_ACCESS=all` also shows the UI's status-polling GETs.
+
+`IMAGE_QUALITY` (default `low`) sets the GPT image quality. In batch mode a
+generation waits until its batch is done, so the chat shows the result late.
 
 ## 2. Backend (port 8000)
 
@@ -29,7 +46,7 @@ WORKSPACE_DIR=./workspace
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-nohup .venv/bin/python ../workspace/serve.py > /tmp/crux-server.log 2>&1 &
+nohup .venv/bin/python ../workspace/serve.py > /tmp/ica-server.log 2>&1 &
 curl http://127.0.0.1:8000/api/health   # → {"ok":true, ...}
 ```
 
@@ -47,16 +64,17 @@ Production build (optional): `npm run build && npm run preview`.
 
 ## 4. Brand data
 
-Brand kit images are **not shipped** in the repo (licensed artwork). Drop any kit on disk and ingest it — the Xero kit works out of the box:
+Brand kit images are **not shipped** in the repo. Upload files in the UI, or copy a kit
+folder anywhere under `workspace/` and ingest it (ingest refuses folders outside `workspace/`):
 
 ```bash
-# point ingest at your kit folder (pngs/svgs, any folder depth = asset classes)
-curl -X POST http://127.0.0.1:8000/api/brands/xero/ingest \
-  -H 'content-type: application/json' -d '{"root": "/path/to/Brand Kit"}'
-# or click "Re-ingest / index assets" in the UI sidebar (root defaults to workspace/assets)
+# from the repo root; pngs/svgs, any folder depth = asset classes
+curl -X POST http://127.0.0.1:8000/api/brands/acme/ingest \
+  -H 'content-type: application/json' -d "{\"root\": \"$PWD/workspace/assets/acme\"}"
+# with no root, ingest reads workspace/assets
 ```
 
-Copy kit images into `workspace/assets/` first if you want the default root. Ingestion builds
+Ingestion builds
 `workspace/brands/{id}/catalog.json` (indexed: quality/colour/use-case/mismatch/rules),
 `grammar/grammar.json` (colours, typography, recipes, lexicon, techniques) and identifies fonts.
 
@@ -74,6 +92,5 @@ Any brand works: `POST /api/brands {id, name}` then `POST /api/brands/{id}/inges
 |---------|-----|
 | `import app` fails when starting manually | run `workspace/serve.py` (sets `sys.path`), or `cd backend` first |
 | Image 422 from OpenAI | an asset is SVG — `imutil.ensure_raster` handles it; make sure cairosvg installed |
-| Vision call 400 on DeepSeek-Pro | Pro is text-only — vision must go through Flash |
 | Port 8000 busy | `lsof -ti:8000 \| xargs kill` or edit `workspace/serve.py` |
 | Fonts fallback to Figtree | expected — brand fonts resolve from `workspace/fonts/` + system fonts |

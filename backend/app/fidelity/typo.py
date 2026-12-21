@@ -33,11 +33,12 @@ def as_weight(v) -> int:
         return 400
     if isinstance(v, (int, float)):
         return max(100, min(900, int(v)))
-    s = str(v or "").strip().lower()
+    s = str(v or "").strip().lower().replace("-", "").replace(" ", "").replace("_", "")
     named = {
-        "thin": 100, "light": 300, "normal": 400, "regular": 400, "book": 400,
-        "medium": 500, "semibold": 600, "semi-bold": 600, "demi": 600,
-        "bold": 700, "strong": 700, "heavy": 800, "black": 900,
+        "thin": 100, "hairline": 100, "extralight": 200, "ultralight": 200, "light": 300,
+        "normal": 400, "regular": 400, "book": 400, "medium": 500,
+        "semibold": 600, "demibold": 600, "demi": 600,
+        "bold": 700, "strong": 700, "extrabold": 800, "ultrabold": 800, "heavy": 800, "black": 900,
     }
     if s in named:
         return named[s]
@@ -45,6 +46,18 @@ def as_weight(v) -> int:
         return max(100, min(900, int(float(s))))
     except Exception:
         return 400
+
+
+def as_line_gap(v, default: float = 1.15) -> float:
+    """Tolerant line-height coercion: planners write 1.1, '1.1', 'tight', 'normal'."""
+    named = {"tight": 1.05, "snug": 1.1, "normal": 1.2, "relaxed": 1.35, "loose": 1.5}
+    if isinstance(v, str) and v.strip().lower() in named:
+        return named[v.strip().lower()]
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    return f if 0.8 <= f <= 2.2 else default
 
 
 def as_int(v, default: int = 0) -> int:
@@ -73,14 +86,31 @@ def load_font(font_path: str | None, size: int, weight: int = 400) -> ImageFont.
             f = ImageFont.load_default(size=size)
         except TypeError:  # older Pillow
             f = ImageFont.load_default()
-    if f and weight >= 700:
-        for setter, arg in (("set_variation_by_name", "Bold"), ("set_variation_by_axes", [700])):
-            try:
-                getattr(f, setter)(arg)
-                break
-            except Exception:
-                continue
+    if f is not None and font_path:
+        _set_weight(f, weight)
     return f
+
+
+def _set_weight(f: ImageFont.FreeTypeFont, weight: int) -> None:
+    """Variable fonts: put the weight axis at `weight` (clamped to the font's
+    range). Without this the face renders at its default instance — Nunito's
+    is ExtraLight — whatever weight was asked for. Static fonts are left alone."""
+    try:
+        axes = f.get_variation_axes()
+    except (OSError, AttributeError):
+        return  # not a variable font
+    values = []
+    for ax in axes:
+        name = ax.get("name")
+        name = name.decode() if isinstance(name, bytes) else str(name or "")
+        if name.lower() in ("weight", "wght"):
+            values.append(max(ax["minimum"], min(ax["maximum"], weight)))
+        else:
+            values.append(ax.get("default", ax["minimum"]))
+    try:
+        f.set_variation_by_axes(values)
+    except OSError as e:
+        print(f"[typo] could not set weight {weight}: {e}", flush=True)
 
 
 def _wrap(font: ImageFont.FreeTypeFont, text: str, max_w: float) -> list[str]:
@@ -113,11 +143,13 @@ def fit_text_block(
     Returns {"size", "lines" (pre-wrapped), "line_gap"}. With force_size the
     text is wrapped at that size (no search)."""
     flat = (text or "").replace("\n", " ").strip() or " "
+    # a multiline block keeps the copy's own line breaks, as the layout's typesetter does
+    written = "\n".join(ln.strip() for ln in (text or "").strip().split("\n") if ln.strip()) or " "
     wrap_w = max(8.0, float(w_px))
 
     def pack(size: int) -> tuple[list[str], float, float]:
         f = load_font(font_path, size, weight)
-        lines = _wrap(f, flat, wrap_w) if multiline else [flat]
+        lines = _wrap(f, written, wrap_w) if multiline else [flat]
         try:
             asc, desc = f.getmetrics()
         except Exception:

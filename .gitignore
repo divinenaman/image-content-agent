@@ -9,8 +9,6 @@ __pycache__
 *.pyc
 workspace/jobs/*
 workspace/out/*
-workspace/brands/*/jobs/
-workspace/brands/*/assets/
 workspace/kits/
 workspace/uploads/
 workspace/probe/
@@ -20,13 +18,22 @@ workspace/probe/
 .DS_Store?
 *.tgz
 *.bundle
-workspace/brands/*/out/
 workspace/ingest_result.json
 Brand Kit/
 Image_Ad_References/
 workspace/assets/
-workspace/brands/*/assets/
 # local brand-kit scratch (outside repo, extra guard)
 /tmp/opencode/brandkit/
 backend/.env
 .venv/
+
+# frontend helpers live in frontend/src/lib (the 'lib' rule above is for Python venvs)
+!frontend/src/lib/
+backend.log
+
+# brands/ is scratch filesystem storage (to move to object storage), never tracked
+workspace/brands/
+workspace/scorecards/
+.scratch/
+.aw_docs/
+frontend/.aw_docs/

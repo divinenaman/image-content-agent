@@ -1,137 +1,87 @@
-import json
-import re
+"""The curated shortlist, as the planner reads it.
 
-from .. import llm, store
-from ..models import Asset, Brief, Grammar, Recipe, SlotFill, Zone
+Curation (brief/curate.py) chooses elements (each with why) and references
+(each with what to borrow). The chat sets the shortlist around the planning
+call (`using_curation`); `plan_cohorts_llm(curation=...)` passes it directly.
+Without one the planner ranks the library itself, as before.
+"""
+from __future__ import annotations
 
-FILL_SYSTEM = """You fill a composition recipe's slots with brand assets. Output JSON:
-{"fills":[{"role": str, "asset_id": str, "why": str, "placement": str}],
- "zones":[{"role": str, "rect": [x,y,w,h] as 0..1 fractions, "text_free": bool, "content": str, "style": {}}],
- "boldness": "bold"|"balanced"|"simple",
- "violations": [str]}
-Rules:
-- ONLY use provided asset_ids. Every required slot must get an asset; skip optional slots if nothing fits.
-- zones: lay out the canvas. Include zones for headline, body, cta, logo_footer if present in copy.
-- text_free=true for body/cta zones (they will be overlaid live). headline text_free=false (rendered in image).
-- rect fractions must stay inside Meta safe zones when provided. No overlap of text zones.
-- violations = brand-rule risks you cannot satisfy with these assets (empty if fine)."""
+import contextlib
+import contextvars
+
+from ..models import Asset
+
+# {"elements": [{id, why}], "references": [{id, borrow}], "paint_in_scene": [str], "directions": [str]}
+_CURATION: contextvars.ContextVar[dict | None] = contextvars.ContextVar("curation", default=None)
+
+RECIPE_KEYS = ("format", "name", "device", "layout", "typography", "colour", "picture", "why")
 
 
-def _parse(text: str) -> dict:
-    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+@contextlib.contextmanager
+def using_curation(curation: dict | None):
+    """The shortlist for the plans made inside this block."""
+    token = _CURATION.set(dict(curation) if curation else None)
     try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        m = re.search(r"\{[\s\S]*\}", text)
-        return json.loads(m.group(0)) if m else {}
+        yield
+    finally:
+        _CURATION.reset(token)
 
 
-def candidates_for_role(role: str, assets: list[Asset], grammar: Grammar) -> list[Asset]:
+def current_curation() -> dict | None:
+    return _CURATION.get()
+
+
+def element_entry(a: Asset) -> dict:
+    """One placeable asset as the director sees it."""
+    return {"id": a.id, "name": a.name, "kind": a.kind, "semantic": a.semantic, "tags": a.tags[:5],
+            "colors": a.colors[:3], "colorway": a.colorway, "colorway_group": a.colorway_group}
+
+
+def element_pool(curation: dict, catalog: list[Asset]) -> list[dict]:
+    """The shortlisted elements in full, each with the curator's why."""
+    by_id = {a.id: a for a in catalog}
     out = []
-    for a in assets:
-        if not a.directly_usable or a.kind == "doc":
-            continue
-        hay = f"{a.kind} {' '.join(a.tags)} {a.semantic} {a.role_hints} {a.name} {a.usage}".lower()
-        if role == "bg" and (a.kind == "template" or "bg" in hay or "background" in hay):
-            out.append(a)
-        elif role in ("bloom", "mask") and (a.kind == "bloom" or "bloom" in hay or "mask" in hay or "crop" in hay):
-            out.append(a)
-        elif role == "charm" and (a.kind == "charm" or "charm" in hay or "icon" in hay):
-            out.append(a)
-        elif role == "logo" and (a.kind == "logo" or "logo" in hay or "wordmark" in hay):
-            out.append(a)
-        elif role == "ui" and (a.kind == "ui-shot" or "screenshot" in hay or "product" in hay):
-            out.append(a)
-        elif role in ("photo", "illustration") and (a.kind in ("illustration", "photo-scene", "vector") or "photo" in hay):
-            out.append(a)
-        elif role in ("accent", "footer", "pattern", "text_headline", "text_body", "cta"):
-            out.append(a)
-    return out[:12]
+    for e in curation.get("elements") or []:
+        a = by_id.get(e.get("id"))
+        if a is not None:
+            out.append({**element_entry(a), "why": str(e.get("why") or "")})
+    return out
 
 
-def fill_recipe(brand_id: str, brief: Brief, recipe: Recipe, grammar: Grammar, variant_tone: str) -> Brief:
-    assets = store.load_catalog(brand_id)
-    pool: dict[str, list[dict]] = {}
-    for slot in recipe.slots:
-        cands = candidates_for_role(slot.role, assets, grammar)
-        pool[slot.role] = [
-            {
-                "id": a.id,
-                "name": a.name,
-                "semantic": a.semantic,
-                "tags": a.tags[:6],
-                "usage": a.usage[:120],
-                "exact_required": a.exact_required,
-            }
-            for a in cands
-        ]
-
-    payload = {
-        "use_case": brief.use_case,
-        "tone": variant_tone,
-        "copy": brief.copy.model_dump(),
-        "recipe": recipe.model_dump(),
-        "ratio": brief.ratio,
-        "palette": grammar.palette,
-        "context_rules": [r.model_dump() for r in grammar.context_rules],
-        "logo_rules": grammar.logo_rules,
-        "safe_zones": grammar.safe_zones,
-        "techniques": [t.model_dump() for t in grammar.techniques],
-        "donts": grammar.donts[:12],
-        "asset_pool": pool,
-    }
-    raw = llm.chat_text(FILL_SYSTEM, json.dumps(payload, ensure_ascii=False), model="pro", json_mode=True)
-    data = _parse(raw)
-
-    valid_ids = {a.id for a in assets}
-    fills = []
-    for f in data.get("fills", []):
-        if f.get("asset_id") in valid_ids:
-            fills.append(SlotFill.model_validate(f))
-    brief.slots = fills
-    brief.zones = [Zone.model_validate(z) for z in data.get("zones", []) if isinstance(z, dict)]
-    brief.boldness = data.get("boldness", recipe.boldness)
-    brief.violations = data.get("violations", [])
-    brief.recipe_id = recipe.id
-    brief.archetype = recipe.name
-
-    logo_ok = any(f.role == "logo" for f in fills) or not any(s.role == "logo" for s in recipe.slots)
-    if not logo_ok:
-        brief.violations.append("no logo asset selected but recipe requires it")
-    return brief
+def reference_pool(curation: dict, catalog: list[Asset]) -> list[dict]:
+    """The shortlisted references as style cards with what to borrow."""
+    by_id = {a.id: a for a in catalog}
+    out = []
+    for r in curation.get("references") or []:
+        a = by_id.get(r.get("id"))
+        if a is not None:
+            out.append({"id": a.id, "name": a.name, "semantic": a.semantic, "colors": a.colors[:4],
+                        "style_card": a.style_card or {}, "borrow": str(r.get("borrow") or "")})
+    return out
 
 
-def validate_affinity(brand_id: str, brief: Brief, grammar: Grammar) -> list[str]:
-    problems = list(brief.violations)
-    filled = {f.role for f in brief.slots}
-    used_ids = {f.asset_id for f in brief.slots}
-    # Only the logo slot may be backfilled. The design raster IS the background —
-    # a stamped "bg" layer of some asset is always junk (it also collided with
-    # accent placements of the same asset before).
-    for role in ("logo",):
-        if role in filled:
-            continue
-        cands = [a for a in candidates_for_role(role, store.load_catalog(brand_id), grammar)
-                 if a.id not in used_ids and a.kind == "logo"]
-        if not cands:
-            problems.append("no logo asset available in catalog")
-            continue
-        # prefer the dominant logo name (e.g. 3x "Xero logo" beats a one-off partner lockup)
-        from collections import Counter
+def reference_recipes(curation: dict, catalog: list[Asset]) -> list[dict]:
+    """Carded shortlisted references as recipes for the idea round."""
+    out = []
+    for r in reference_pool(curation, catalog):
+        card = r["style_card"]
+        if card.get("device"):
+            out.append({**{k: card.get(k, "") for k in RECIPE_KEYS}, "id": f"lib_{r['id']}",
+                        "library_reference": True, "borrow": r["borrow"]})
+    return out
 
-        freq = Counter(a.name.strip().lower() for a in store.load_catalog(brand_id) if a.kind == "logo")
-        pick = max(cands, key=lambda a: (freq[a.name.strip().lower()], -len(a.name)))
-        used_ids.add(pick.id)
-        brief.slots.append(SlotFill(role=role, asset_id=pick.id, why="auto-backfilled required slot", placement="per brand rules"))
-        problems.append(f"backfilled required slot '{role}' with {pick.name}")
 
-    if brief.boldness == "simple" and len(brief.slots) > 6:
-        problems.append("simple boldness should use fewer than 7 elements")
-    if brief.boldness == "bold" and len(brief.slots) < 3:
-        problems.append("boldness bold needs more visual elements")
-    text_zones = [z for z in brief.zones if z.role.startswith("text") or z.role in ("headline", "body", "cta")]
-    for z in text_zones:
-        if any(v < 0 or v > 1 for v in z.rect):
-            problems.append(f"zone {z.role} rect out of bounds")
-    brief.violations = problems
-    return problems
+def extras(curation: dict | None) -> dict:
+    """What the design and idea calls get besides the pools: scene objects to
+    paint and the user's answers as direction."""
+    if not curation:
+        return {}
+    out = {}
+    paint = [str(p) for p in curation.get("paint_in_scene") or [] if str(p).strip()]
+    if paint:
+        out["paint_in_scene"] = paint
+    directions = [str(d) for d in curation.get("directions") or [] if str(d).strip()]
+    if directions:
+        out["user_direction"] = directions
+    return out

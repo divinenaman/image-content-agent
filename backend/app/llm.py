@@ -1,14 +1,21 @@
-"""Model transport — everything through the LiteLLM gateway.
+"""Model transport: text, vision and image calls on the configured backends.
 
-- text + vision: model `open-fast` (chat completions)
-- image gen:     model `gemini-3.1-pro` (chat completions; the reply carries the image)
+- text + vision: the LiteLLM gateway, the NVIDIA NIM model chains (per-role
+  fallback, key rotation, one deadline per call), Gemini or Cloudflare Workers AI
+- images: OpenAI, fal.ai, Cloudflare FLUX.2 (`cf_image`) or the gateway's chat
+  image model
 
-Signatures are kept identical to the old multi-provider client so the rest of
-the pipeline is untouched.
+`parse_json_reply` is the one parser for model answers that should be JSON.
 """
 import base64
+import functools
+import itertools
+import json
+import logging
 import mimetypes
+import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -16,6 +23,9 @@ from openai import OpenAI
 
 from . import config
 from .imutil import ensure_raster
+from .logs import timed
+
+log = logging.getLogger("ica.llm")
 
 _client = None
 
@@ -41,10 +51,6 @@ def flash():
     return client()
 
 
-def image_client():
-    return client()
-
-
 def _b64(path: str | Path) -> tuple[str, str]:
     p = Path(path)
     mime = mimetypes.guess_type(p.name)[0] or "image/png"
@@ -54,6 +60,61 @@ def _b64(path: str | Path) -> tuple[str, str]:
 def img_part(path: str | Path, detail: str = "high") -> dict:
     mime, data = _b64(path)
     return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}", "detail": detail}}
+
+
+_THINK = re.compile(r"<think>[\s\S]*?</think>", re.I)
+_FENCE = re.compile(r"^```(?:json)?\s*|```\s*$", re.M)
+
+
+def _first_object(text: str) -> str | None:
+    """The first balanced {...} in text (braces inside strings do not count)."""
+    start = text.find("{")
+    while start >= 0:
+        depth, in_str, esc = 0, False, False
+        for i in range(start, len(text)):
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start: i + 1]
+        start = text.find("{", start + 1)
+    return None
+
+
+def _loads_dict(blob: str) -> dict | None:
+    try:
+        data = json.loads(blob)
+    except ValueError:
+        return None  # not JSON: the caller looks further
+    return data if isinstance(data, dict) else None
+
+
+def parse_json_reply(text: str | None) -> dict:
+    """A model's JSON answer: <think> blocks and code fences stripped, the first
+    balanced object parsed. Raises ValueError when the reply holds no object."""
+    body = _FENCE.sub("", _THINK.sub("", text or "")).strip()
+    whole = _loads_dict(body)
+    if whole is not None:
+        return whole
+    rest = body
+    while (blob := _first_object(rest)) is not None:
+        data = _loads_dict(blob)
+        if data is not None:
+            return data
+        rest = rest[rest.find(blob) + 1:]  # a malformed object: try the next one
+    raise ValueError(f"no JSON object in the reply: {body[:80]!r}")
 
 
 def _retry(fn, attempts: int = 4):
@@ -71,53 +132,355 @@ def _retry(fn, attempts: int = 4):
             raise
 
 
+_ALIASES = ("flash", "thinking", "pro", "")
+
+
 def _resolve_model(model: str) -> str:
     # "flash"/"thinking"/"pro" are legacy aliases for the configured default
-    return config.LLM_MODEL if model in ("flash", "thinking", "pro", "") else model
+    return config.LLM_MODEL if model in _ALIASES else model
+
+
+# --- NVIDIA NIM (OpenAI-compatible) -------------------------------------------
+_nv_clients: dict = {}
+NV_SDK_RETRIES = 0  # retries are ours (rate-limit waits + the model chain); the SDK's would multiply the timeout
+NV_RATE_RETRIES = 3  # a model every key rate-limits is waited out this many times
+# one call (every model, key and wait of the chain) gives up after this long
+NV_CALL_DEADLINE_S = float(os.getenv("NVIDIA_CALL_DEADLINE_S", "480"))
+# each model after the one being tried keeps this much of the deadline (at most
+# a quarter of it), so a model that hangs cannot starve the rest of the chain
+NV_MODEL_RESERVE_S = float(os.getenv("NVIDIA_MODEL_RESERVE_S", "90"))
+NV_MIN_SLOT_S = 30.0
+# vision calls (judges, placement) are short looks: a chain that cannot answer
+# in this long hands over to Cloudflare vision instead of stalling the job
+NV_VISION_DEADLINE_S = float(os.getenv("NVIDIA_VISION_DEADLINE_S", "120"))
+# a model that just had an outage (5xx, timeout) is skipped for this long, so
+# the next call does not wait it out again
+NV_COOLDOWN_S = float(os.getenv("NVIDIA_MODEL_COOLDOWN_S", "300"))
+_nv_cooling: dict[str, float] = {}
+_nv_cooling_lock = threading.Lock()
+_nv_counter = itertools.count()
+_nv_counter_lock = threading.Lock()
+
+
+def _nv_turn() -> int:
+    """A rising number per call: calls start at different keys (round robin)."""
+    with _nv_counter_lock:
+        return next(_nv_counter)
+
+
+def reset_model_cooldowns() -> None:
+    with _nv_cooling_lock:
+        _nv_cooling.clear()
+
+
+def _cool(model: str) -> None:
+    with _nv_cooling_lock:
+        _nv_cooling[model] = time.monotonic() + NV_COOLDOWN_S
+
+
+def _cooling(model: str) -> bool:
+    with _nv_cooling_lock:
+        return _nv_cooling.get(model, 0.0) > time.monotonic()
+
+
+def _nv_outage(e: Exception) -> bool:
+    """The model itself is down or hung (not a bad reply): cool it down."""
+    s = str(e).lower()
+    # NIM answers 400 "DEGRADED function cannot be invoked" for a model that is down
+    return any(k in s for k in ("timed out", "timeout", "error code: 5", "content safety", "degraded function"))
+
+
+def _nv_client(key: str) -> OpenAI:
+    if key not in _nv_clients:
+        _nv_clients[key] = OpenAI(
+            base_url=config.NVIDIA_BASE, api_key=key, timeout=config.NVIDIA_TIMEOUT_S, max_retries=NV_SDK_RETRIES
+        )
+    return _nv_clients[key]
+
+
+def _use_nvidia() -> bool:
+    return config.resolve_text_backend() == "nvidia" and bool(config.NVIDIA_API_KEYS)
+
+
+def _nv_models(role: str, model: str) -> list[str]:
+    """An explicit NIM model id ("vendor/model") is used as is; an alias or a
+    gateway-only name such as "kimi-latest" picks the role's chain."""
+    if model not in _ALIASES and "/" in model:
+        return [model]
+    return config.NVIDIA_VISION_MODELS if role == "vision" else config.NVIDIA_TEXT_MODELS
+
+
+def _nv_transient(e: Exception) -> bool:
+    """Errors the whole platform throws for a while: waiting beats switching
+    models (they all fail the same way) and beats falling back to templates."""
+    s = str(e)
+    # a 503 'queue max_wait_ms' is one busy model: hand over instead (not here)
+    return "429" in s or "Connection error" in s or ("Error code: 503" in s and "temporarily unavailable" in s)
+
+
+def _nv_unusable(r) -> str:
+    """Why a reply cannot be used ('' when it can): no content and no tool
+    call, or cut off at max_tokens (half a JSON object parses as nothing)."""
+    choice = r.choices[0]
+    if getattr(choice, "finish_reason", None) == "length":
+        return "reply cut off at max_tokens"
+    msg = choice.message
+    if not (msg.content or getattr(msg, "tool_calls", None)):
+        return "empty reply"
+    return ""
+
+
+class _Deadline:
+    def __init__(self, seconds: float):
+        self.end = time.monotonic() + seconds
+
+    def left(self) -> float:
+        return self.end - time.monotonic()
+
+
+def _nv_extra(role: str, m: str) -> dict:
+    if role == "vision" and not config.NVIDIA_VISION_THINKING and "nemotron" in m:
+        # nemotron reasons before answering: 400+ hidden tokens (and empty content
+        # when max_tokens is small) per judge call; looking needs no long thought
+        return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+    return {}
+
+
+def _nv_waits_out(role: str, e: Exception) -> bool:
+    """Text waits a platform outage out (it has no other provider); vision
+    hands the model over at once: the next model (and, for chat_vision,
+    Cloudflare) answers, and a judge that stalls for minutes stalls the job."""
+    if role == "vision" and "content safety" in str(e).lower():
+        return False
+    return _nv_transient(e)
+
+
+def _nv_try_model(m: str, keys: list[str], role: str, kwargs: dict, deadline: _Deadline, reserve: float = 0.0):
+    """One model on every key: a rate-limited key hands over to the next key;
+    only when every key is rate-limited does the call wait. Returns the reply,
+    or raises the error that sends the chain to the next model. `reserve`
+    seconds of the deadline are left for the models after this one."""
+    cap = float(kwargs["timeout"])
+    for wait in range(NV_RATE_RETRIES + 1):
+        limited: Exception | None = None
+        for key in keys:
+            left = deadline.left()
+            if left <= 0:
+                raise TimeoutError(f"nvidia call deadline ({NV_CALL_DEADLINE_S:.0f}s) passed")
+            try:
+                slot = max(left - reserve, min(left, NV_MIN_SLOT_S))
+                r = _nv_client(key).chat.completions.create(
+                    model=m, **{**kwargs, "timeout": min(cap, slot)}, **_nv_extra(role, m))
+            except Exception as e:  # noqa: BLE001 - every SDK error is judged below
+                if not _nv_waits_out(role, e):
+                    raise
+                limited = e
+                continue
+            why = _nv_unusable(r)
+            if why:
+                raise RuntimeError(why)
+            return r
+        if wait == NV_RATE_RETRIES:
+            raise limited
+        # every key is rate limited (parallel jobs) or the platform hiccups
+        time.sleep(min(config.NVIDIA_RATE_WAIT_S * (wait + 1), max(0.0, deadline.left())))
+    raise RuntimeError("unreachable")
+
+
+def _nv_complete(role: str, model: str, has_fallback: bool = False, **kwargs):
+    """Try each model of the role's chain until one answers, within one
+    deadline for the whole call. Each call starts at the next key.
+    `has_fallback`: the caller can ask another provider (chat_vision asks
+    Cloudflare), so a short deadline and cooled-down models apply."""
+    cap = config.NVIDIA_TEXT_TIMEOUT_S if role == "text" else config.NVIDIA_TIMEOUT_S
+    kwargs["timeout"] = min(float(kwargs.get("timeout") or cap), cap)
+    keys = list(config.NVIDIA_API_KEYS)
+    turn = _nv_turn() % len(keys)
+    keys = keys[turn:] + keys[:turn]
+    limit = NV_VISION_DEADLINE_S if has_fallback else NV_CALL_DEADLINE_S
+    deadline = _Deadline(limit)
+    last: Exception | None = None
+    chain = _nv_models(role, model)
+    # a model that just had an outage is skipped. When every model is cooling,
+    # a caller with another provider (chat_vision asks Cloudflare) hands over;
+    # text and the edit agent have none, so they try the whole chain again.
+    live = [m for m in chain if not _cooling(m)]
+    if not live:
+        if has_fallback:
+            raise RuntimeError(f"all NVIDIA models for {role} are cooling down after recent outages: {chain}")
+        live = chain
+    share = min(NV_MODEL_RESERVE_S, limit / 4)
+    for i, m in enumerate(live):
+        if deadline.left() <= 0:
+            break
+        try:
+            # the later models together never take more than half the deadline
+            reserve = min(share * (len(live) - i - 1), limit / 2)
+            return _nv_try_model(m, keys, role, kwargs, deadline, reserve=reserve)
+        except TimeoutError as e:
+            last = e
+            _cool(m)
+            break
+        except Exception as e:  # noqa: BLE001 - busy, timed out or unusable: next model
+            last = e
+            if has_fallback and "content safety screening" in str(e).lower():
+                # NVIDIA's image screening is shared by every vision model: the
+                # rest of the chain fails the same way, so hand over at once
+                for other in chain:
+                    _cool(other)
+                break
+            if _nv_outage(e):
+                _cool(m)
+            log.warning("nvidia %s failed (%s); trying the next model", m, str(e)[:120])
+    if deadline.left() <= 0 and not isinstance(last, TimeoutError):
+        last = TimeoutError(f"nvidia call deadline ({limit:.0f}s) passed after: {last}")
+    raise RuntimeError(f"all NVIDIA models failed for {role}: {last}")
+
+
+_cf_clients: dict = {}
+
+
+def _cf_client() -> OpenAI:
+    """Cloudflare Workers AI through its OpenAI-compatible endpoint (tool calls
+    work there; the native /ai/run endpoint is used for plain text and vision)."""
+    key = (config.CLOUDFLARE_ACCOUNT_ID, config.CLOUDFLARE_API_TOKEN)
+    if key not in _cf_clients:
+        _cf_clients[key] = OpenAI(
+            base_url=f"https://api.cloudflare.com/client/v4/accounts/{config.CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+            api_key=config.CLOUDFLARE_API_TOKEN, timeout=240.0, max_retries=0,
+        )
+    return _cf_clients[key]
+
+
+_gemini_clients: dict = {}
+
+
+def _gemini_client() -> OpenAI:
+    """Gemini through Google's OpenAI-compatible endpoint (tool calls work there)."""
+    if config.GEMINI_KEY not in _gemini_clients:
+        _gemini_clients[config.GEMINI_KEY] = OpenAI(
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            api_key=config.GEMINI_KEY, timeout=240.0, max_retries=0,
+        )
+    return _gemini_clients[config.GEMINI_KEY]
+
+
+def _gemini_complete(role: str, **kwargs):
+    from .llm_messages import for_gemini
+
+    kwargs.pop("cf_model", None)
+    kwargs["model"] = config.GEMINI_AGENT_MODEL
+    kwargs["messages"] = for_gemini(kwargs["messages"])
+    with timed(log, f"{role} call (gemini, {kwargs['model']})"):
+        return _gemini_client().chat.completions.create(**kwargs)
+
+
+def _complete(role: str, model: str, has_fallback: bool = False, **kwargs):
+    """One chat completion on the configured backend (litellm gateway, NVIDIA
+    or Cloudflare)."""
+    from .llm_messages import for_openai
+
+    cf_model = kwargs.pop("cf_model", "")
+    if config.resolve_text_backend() == "gemini" and config.GEMINI_KEY:
+        return _gemini_complete(role, **kwargs)
+    kwargs["messages"] = for_openai(kwargs["messages"])
+    if config.resolve_text_backend() == "cloudflare" and _use_cf():
+        kwargs["model"] = cf_model or (config.CF_LLM_VISION_MODEL if role == "vision" else config.CF_LLM_TEXT_MODEL)
+        with timed(log, f"{role} call (cloudflare, {kwargs['model']})"):
+            return _cf_client().chat.completions.create(**kwargs)
+    if _use_nvidia():
+        with timed(log, f"{role} call (nvidia, {model})"):
+            return _nv_complete(role, model, has_fallback=has_fallback, **kwargs)
+    kwargs["model"] = _resolve_model(model)
+    if kwargs["model"].startswith("open"):
+        kwargs["reasoning_effort"] = "none"
+    with timed(log, f"{role} call ({kwargs['model']})"):
+        return client().chat.completions.create(**kwargs)
+
+
+def _has(provider: str) -> bool:
+    """The provider has credentials."""
+    return {
+        "nvidia": bool(config.NVIDIA_API_KEYS),
+        "gemini": bool(config.GEMINI_KEY),
+        "cloudflare": _use_cf(),
+        "litellm": bool(config.LITELLM_KEY),
+    }.get(provider, False)
+
+
+def _provider_order() -> list[str]:
+    """The configured backend first, then LLM_FALLBACKS, each only with credentials."""
+    primary = config.resolve_text_backend()
+    order = [primary] + [p for p in config.LLM_FALLBACKS if p != primary]
+    return [p for p in order if _has(p)] or [primary]
+
+
+def _ask(provider: str, role: str, system: str, user, model: str, json_mode: bool, temperature: float,
+         timeout: float, attempts: int, has_fallback: bool) -> str:
+    """One text or vision question to one provider; raises when it cannot answer."""
+    vision = role == "vision"
+    if provider == "gemini":
+        return _gemini_ask(system, user, json_mode=json_mode, vision=vision)
+    if provider == "cloudflare":
+        return _cf_ask(system, user, json_mode=json_mode, vision=vision)
+    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
+    kwargs = dict(messages=msgs, temperature=temperature, timeout=timeout, max_tokens=8192)
+    if json_mode:
+        kwargs["response_format"] = {"type": "json_object"}
+    if provider == "nvidia":
+        if not vision:
+            kwargs["max_tokens"] = config.NVIDIA_TEXT_MAX_TOKENS
+        # the NVIDIA chain has its own key rotation, waits and deadline
+        with timed(log, f"{role} call (nvidia, {model})"):
+            r = _nv_complete(role, model, has_fallback=has_fallback, **kwargs)
+        return r.choices[0].message.content or ""
+
+    def run():  # the litellm gateway
+        kw = {**kwargs, "model": _resolve_model(model)}
+        if kw["model"].startswith("open"):
+            kw["reasoning_effort"] = "none"
+        with timed(log, f"{role} call ({kw['model']})"):
+            return client().chat.completions.create(**kw)
+
+    return _retry(run, attempts=attempts).choices[0].message.content or ""
+
+
+def _ask_in_order(role: str, system: str, user, model: str, json_mode: bool, temperature: float,
+                  timeout: float, attempts: int) -> str:
+    """Each provider in turn until one answers (a provider that is down, out of
+    quota or out of models hands over to the next); the last error otherwise."""
+    order = _provider_order()
+    last: Exception | None = None
+    for i, provider in enumerate(order):
+        more = i < len(order) - 1
+        try:
+            # a vision call with somewhere else to go gives NVIDIA a short deadline
+            return _ask(provider, role, system, user, model, json_mode, temperature, timeout, attempts,
+                        has_fallback=more and role == "vision")
+        except Exception as e:  # noqa: BLE001 - any failure hands over to the next provider
+            last = e
+            if more:
+                log.warning("%s %s unavailable (%s); using %s", provider, role, str(e)[:160], order[i + 1])
+    raise last if last else RuntimeError(f"no {role} provider configured")
 
 
 def chat_text(system: str, user: str, model: str = "flash", json_mode: bool = False, timeout: float = 300.0, attempts: int = 4, temperature: float = 0.4) -> str:
-    if config.resolve_text_backend() == "gemini" and config.GEMINI_KEY:
-        return _gemini_ask(system, user, json_mode=json_mode)
-    if config.resolve_text_backend() == "cloudflare" and _use_cf():
-        return _cf_ask(system, user, json_mode=json_mode)
-
-    def run():
-        msgs = []
-        if system:
-            msgs.append({"role": "system", "content": system})
-        msgs.append({"role": "user", "content": user})
-        kwargs = dict(model=_resolve_model(model), messages=msgs, temperature=temperature, max_tokens=8192, timeout=timeout)
-        if kwargs["model"].startswith("open"):
-            kwargs["reasoning_effort"] = "none"
-        if json_mode:
-            kwargs["response_format"] = {"type": "json_object"}
-        r = client().chat.completions.create(**kwargs)
-        return r.choices[0].message.content or ""
-
-    return _retry(run, attempts=attempts)
+    return _ask_in_order("text", system, user, model, json_mode, temperature, timeout, attempts)
 
 
 def chat_vision(system: str, parts: list[dict], model: str = "flash", json_mode: bool = False, timeout: float = 300.0, attempts: int = 4) -> str:
-    if config.resolve_text_backend() == "gemini" and config.GEMINI_KEY:
-        return _gemini_ask(system, parts, json_mode=json_mode)
-    if config.resolve_text_backend() == "cloudflare" and _use_cf():
-        return _cf_ask(system, parts, json_mode=json_mode, vision=True)
+    return _ask_in_order("vision", system, parts, model, json_mode, 0.3, timeout, attempts)
 
-    def run():
-        msgs = []
-        if system:
-            msgs.append({"role": "system", "content": system})
-        msgs.append({"role": "user", "content": parts})
-        kwargs = dict(model=_resolve_model(model), messages=msgs, temperature=0.3, max_tokens=8192, timeout=timeout)
-        if kwargs["model"].startswith("open"):
-            kwargs["reasoning_effort"] = "none"
-        if json_mode:
-            kwargs["response_format"] = {"type": "json_object"}
-        r = client().chat.completions.create(**kwargs)
-        return r.choices[0].message.content or ""
 
-    return _retry(run, attempts=attempts)
+def _tool_call_entry(tc) -> dict:
+    """A tool call as it goes back to the model next round. Provider extras ride
+    along: Gemini 3 refuses (400) a tool call returned without its
+    extra_content.google.thought_signature."""
+    entry = {"id": tc.id, "type": "function", "function": {"name": tc.function.name, "arguments": tc.function.arguments or "{}"}}
+    extra = getattr(tc, "extra_content", None)
+    if extra:
+        entry["extra_content"] = extra
+    return entry
 
 
 def chat_agent(
@@ -128,74 +491,87 @@ def chat_agent(
     model: str = "pro",
     max_rounds: int = 8,
     timeout: float = 300.0,
+    should_stop=None,  # () -> bool, checked after each round of tool calls
 ) -> str:
-    """Tool-calling loop: the model calls tools (e.g. read_asset to view a brand
-    asset) and finishes with its final answer. Returns the final assistant text.
-    The last round forces a plain answer (no more tool calls) so browsing can
-    never starve the conclusion."""
-    msgs: list[dict] = []
-    if system:
-        msgs.append({"role": "system", "content": system})
-    msgs.append({"role": "user", "content": user})
+    """One-off tool-calling loop on a single user message; returns the final
+    assistant text (see run_agent)."""
+    answer, _ = run_agent(system, [{"role": "user", "content": user}], tools, dispatch, model=model,
+                          max_rounds=max_rounds, timeout=timeout, should_stop=should_stop)
+    return answer
+
+
+def _agent_round(msgs: list[dict], tools: list[dict], model: str, timeout: float, last: bool):
+    kwargs = dict(messages=msgs, temperature=0.4, max_tokens=8192, timeout=timeout)
+    if tools:
+        kwargs["tools"] = tools
+        if last:
+            kwargs["tool_choice"] = "none"
+    try:
+        # its tools hand back asset images, so the agent needs a vision model
+        run = lambda: _complete("vision", model, cf_model=config.CF_LLM_AGENT_MODEL, **kwargs)  # noqa: E731
+        return run() if _use_nvidia() else _retry(run, attempts=3)
+    except Exception as e:  # noqa: BLE001 - the primary is down: Gemini calls the tools instead
+        if not config.GEMINI_KEY or config.resolve_text_backend() == "gemini" or "gemini" not in config.LLM_FALLBACKS:
+            raise
+        log.warning("agent model unavailable (%s); using gemini", str(e)[:160])
+        return _gemini_complete("agent", **kwargs)
+
+
+def run_agent(
+    system: str,
+    history: list[dict],
+    tools: list[dict],
+    dispatch,  # (name: str, args: dict) -> str | list (content parts)
+    model: str = "pro",
+    max_rounds: int = 8,
+    timeout: float = 300.0,
+    should_stop=None,  # () -> bool, checked after each round of tool calls
+) -> tuple[str, list[dict]]:
+    """Tool-calling loop over a conversation (OpenAI-format messages, see
+    llm_messages). The model calls tools and finishes with its answer; the last
+    round forces a plain answer so browsing never starves the conclusion.
+    Returns (final text, the messages this turn added: tool calls, results and
+    the answer) so the caller can keep the conversation."""
+    head = [{"role": "system", "content": system}] if system else []
+    added: list[dict] = []
     rounds = max(1, max_rounds)
     for i in range(rounds):
-        last = i == rounds - 1
-
-        def run():
-            kwargs = dict(model=_resolve_model(model), messages=msgs, temperature=0.4, max_tokens=8192, timeout=timeout)
-            if kwargs["model"].startswith("open"):
-                kwargs["reasoning_effort"] = "none"
-            if tools:
-                kwargs["tools"] = tools
-                if last:
-                    kwargs["tool_choice"] = "none"
-            return client().chat.completions.create(**kwargs)
-
-        r = _retry(run, attempts=3)
+        r = _agent_round([*head, *history, *added], tools, model, timeout, last=i == rounds - 1)
         m = r.choices[0].message
-        if m.tool_calls:
-            msgs.append(
-                {
-                    "role": "assistant",
-                    "content": m.content or "",
-                    "tool_calls": [
-                        {"id": tc.id, "type": "function", "function": {"name": tc.function.name, "arguments": tc.function.arguments or "{}"}}
-                        for tc in m.tool_calls
-                    ],
-                }
-            )
-            for tc in m.tool_calls:
-                try:
-                    import json as _json
-
-                    args = _json.loads(tc.function.arguments or "{}")
-                except Exception:
-                    args = {}
-                try:
-                    result = dispatch(tc.function.name, args)
-                except Exception as e:
-                    result = f"tool error: {e}"
-                if isinstance(result, list):
-                    # content parts (e.g. an asset image) — tool ack + a user turn carrying them
-                    msgs.append({"role": "tool", "tool_call_id": tc.id, "content": "(see the attached image)"})
-                    msgs.append({"role": "user", "content": result})
-                else:
-                    msgs.append({"role": "tool", "tool_call_id": tc.id, "content": str(result)})
-            continue
-        return m.content or ""
-    return ""
+        if not m.tool_calls:
+            answer = m.content or ""
+            added.append({"role": "assistant", "content": answer})
+            return answer, added
+        added.append({"role": "assistant", "content": m.content or "", "tool_calls": [_tool_call_entry(tc) for tc in m.tool_calls]})
+        for tc in m.tool_calls:
+            try:
+                args = json.loads(tc.function.arguments or "{}")
+            except (TypeError, ValueError):
+                args = {}
+            try:
+                result = dispatch(tc.function.name, args)
+            except Exception as e:  # noqa: BLE001 - the model sees the failure and can recover
+                result = f"tool error: {e}"
+            if isinstance(result, list):
+                # content parts (e.g. an asset image) — tool ack + a user turn carrying them
+                added.append({"role": "tool", "tool_call_id": tc.id, "content": "(see the attached image)"})
+                added.append({"role": "user", "content": result})
+            else:
+                added.append({"role": "tool", "tool_call_id": tc.id, "content": str(result)})
+        if should_stop is not None and should_stop():
+            return "", added  # a tool ended the turn (e.g. a question now waits for the user)
+    return "", added
 
 
 # --- text+vision backends ----------------------------------------------------
-_GLITCHY = re.compile(r"^<\|begin_of_box\|>|^</s>$|\s+$")
-
-
 def _cf_json_fields(payload) -> str:
     """Worker AI /ai/run/<chat-model> returns {'result': {'response': '...'}}."""
     res = payload.get("result") or {}
     txt = res.get("response") or res.get("text") or ""
     if not isinstance(txt, str):
-        txt = str(txt)
+        # JSON mode hands the object back already parsed: send it on as JSON
+        # (str() gave a Python repr with single quotes that no parser reads)
+        txt = json.dumps(txt)
     return txt
 
 
@@ -266,7 +642,8 @@ def _gemini_text_call(model: str, parts: list[dict], system: str = "", json_mode
     body: dict = {"contents": [{"role": "user", "parts": parts}]}
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
-    gc: dict = {"maxOutputTokens": 8192, "temperature": 0.4}
+    # thinking models reason before answering: leave room for the answer
+    gc: dict = {"maxOutputTokens": config.NVIDIA_TEXT_MAX_TOKENS, "temperature": 0.4}
     if json_mode:
         gc["responseMimeType"] = "application/json"
     body["generationConfig"] = gc
@@ -287,7 +664,7 @@ def _gemini_text_call(model: str, parts: list[dict], system: str = "", json_mode
     return _retry(run, attempts=3)
 
 
-def _gemini_ask(system: str, user, json_mode: bool = False) -> str:
+def _gemini_ask(system: str, user, json_mode: bool = False, vision: bool = False) -> str:
     parts: list[dict] = []
     if isinstance(user, str):
         parts.append({"text": user})
@@ -303,7 +680,8 @@ def _gemini_ask(system: str, user, json_mode: bool = False) -> str:
                 m = re.match(r"^data:([^;]+);base64,(.+)$", src, re.S)
                 if m:
                     parts.append({"inline_data": {"mime_type": m.group(1), "data": m.group(2)}})
-    return _gemini_text_call(config.GEMINI_TEXT_MODEL, parts, system=system, json_mode=json_mode)
+    model = config.GEMINI_VISION_MODEL if vision else config.GEMINI_TEXT_MODEL
+    return _gemini_text_call(model, parts, system=system, json_mode=json_mode)
 
 
 # --- image generation through chat ------------------------------------------
@@ -535,10 +913,6 @@ def _fal_body_edit(model: str, prompt: str, src: str, size: str, strength: float
     return {"prompt": prompt, "image_urls": [data], "image_size": _fal_size(size)}
 
 
-def _fal_model() -> str:
-    return config.FAL_IMAGE_MODEL
-
-
 def _fal_body_t2i(model: str, prompt: str, size: str) -> dict:
     if "gpt-image-1" in model:
         return {
@@ -551,85 +925,6 @@ def _fal_body_t2i(model: str, prompt: str, size: str) -> dict:
     if "z-image" in model:
         return {"prompt": prompt, "image_size": _fal_size(size), "num_inference_steps": 8, "output_format": "png"}
     return {"prompt": prompt, "image_size": _fal_size(size)}
-
-
-# --- Cloudflare Workers AI (free tier) image backend ------------------------
-def _cf_run(model: str, body: dict) -> bytes:
-    import json as _json
-
-    import httpx
-
-    url = f"https://api.cloudflare.com/client/v4/accounts/{config.CLOUDFLARE_ACCOUNT_ID}/ai/run/{model}"
-    headers = {"Authorization": f"Bearer {config.CLOUDFLARE_API_TOKEN}", "Content-Type": "application/json"}
-
-    def run():
-        r = httpx.post(url, headers=headers, json=body, timeout=180.0)
-        if r.status_code == 429 or r.status_code >= 500:
-            raise RuntimeError(f"cf transient {r.status_code}: {r.text[:120]}")
-        if r.status_code != 200:
-            raise RuntimeError(f"cf {r.status_code}: {r.text[:300]}")
-        ctype = r.headers.get("content-type", "")
-        if "json" in ctype:
-            data = r.json()
-            res = data.get("result") or {}
-            img = res.get("image") or ""
-            if img:
-                return base64.b64decode(img)
-            raise RuntimeError(f"cf json carried no image: {str(data)[:200]}")
-        return r.content
-
-    return _retry(run, attempts=3)
-
-
-def _cf_size(size: str) -> tuple[int, int]:
-    try:
-        w, h = size.lower().split("x")
-        return (max(256, min(1536, int(w) // 8 * 8)), max(256, min(1536, int(h) // 8 * 8)))
-    except Exception:
-        return (1024, 1024)
-
-
-def _clamp_prompt(p: str) -> str:
-    # flux-1-schnell (and the inpaint model) reject prompts > 2048 chars
-    return p if len(p) <= 2048 else p[:2040].rsplit(" ", 1)[0]
-
-
-def _cf_generate(prompt: str, ref_paths: list[str | Path] | None = None, size: str = "1024x1024") -> bytes:
-    # schnell t2i wins the quality bake-off (dreamshaper i2i produced mush);
-    # slot wants/placement are already spelled out in the prompt by the caller
-    size_hint = f" Canvas: {size} px." if size else ""
-    body = {"prompt": _clamp_prompt(prompt + size_hint)}
-    return _cf_run(config.CF_T2I_MODEL, body)
-
-
-def _cf_edit(prompt: str, src: str, size: str, mask_path: str | Path | None = None, strength: float | None = None, model: str | None = None) -> bytes:
-    """Masked inpaint via runway sd1.5-inpainting (white = repaint region)."""
-    from io import BytesIO
-
-    from PIL import Image, ImageOps
-
-    cf_model = model or config.CF_I2I_MODEL
-    init = Path(src).read_bytes()
-    if mask_path and Path(mask_path).exists():
-        # our masks: alpha 255 = keep original → invert alpha for "repaint here"
-        m = Image.open(mask_path).convert("RGBA")
-        repaint = ImageOps.invert(m.split()[3]).convert("L")
-        buf = BytesIO()
-        repaint.save(buf, format="PNG")
-        strength = strength if strength is not None else 0.7
-    else:
-        # unmasked (global fix/redraw): repaint everything, gentle strength = img2img
-        im = Image.open(BytesIO(init))
-        buf = BytesIO()
-        Image.new("L", im.size, 255).save(buf, format="PNG")
-        strength = strength if strength is not None else 0.45
-    body = {
-        "prompt": _clamp_prompt(prompt + (f" Canvas: {size} px." if size else "")),
-        "image": list(init),
-        "mask": list(buf.getvalue()),
-        "strength": strength,
-    }
-    return _cf_run(cf_model, body)
 
 
 def _use_cf() -> bool:
@@ -651,6 +946,21 @@ def _edit_model_of(backend: str, model: str | None) -> str:
     return model or config.CF_I2I_MODEL
 
 
+def _logged_image(kind: str):
+    """Time every image call in the terminal: backend, size, seconds."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*args, **kwargs):
+            be = _backend_of(kwargs.get("backend"))
+            if be == "openai":
+                be = f"openai {config.OPENAI_IMAGE_MODEL} {config.OPENAI_IMAGE_MODE}"
+            with timed(log, f"image {kind} via {be} {kwargs.get('size', '')}".rstrip()):
+                return fn(*args, **kwargs)
+        return inner
+    return wrap
+
+
+@_logged_image("generate")
 def generate_image(
     prompt: str,
     ref_paths: list[str | Path] | None = None,
@@ -670,11 +980,19 @@ def generate_image(
     be = _backend_of(backend)
     if be == "fal" and config.FAL_KEY:
         return _fal_run(model or config.FAL_T2I_MODEL, _fal_body_t2i(model or config.FAL_T2I_MODEL, prompt, size))
+    if be == "openai":
+        from . import openai_image
+
+        return openai_image.generate(prompt, size=size, refs=safe_refs, quality=quality, background=background)
     if be == "cloudflare" and _use_cf():
-        return _cf_generate(prompt, safe_refs, size=size)
+        from . import cf_image
+
+        # FLUX.2 [klein]: at most one reference
+        return cf_image.generate(prompt, size=size, ref=safe_refs[0] if safe_refs else None)
     return _chat_image(prompt, safe_refs, size=size)
 
 
+@_logged_image("edit")
 def edit_image(
     prompt: str,
     src_path: str | Path,
@@ -695,8 +1013,14 @@ def edit_image(
             selected_model,
             _fal_body_edit(selected_model, prompt, src, size, strength=strength),
         )
+    if be == "openai":
+        from . import openai_image
+
+        return openai_image.edit(prompt, src, size=size, mask_path=mask_path, quality=quality, background=background)
     if be == "cloudflare" and _use_cf():
-        return _cf_edit(prompt, src, size, mask_path=mask_path, strength=strength, model=model)
+        from . import cf_image
+
+        return cf_image.edit(prompt, src, size=size, mask_path=mask_path)
     refs: list[str | Path] = [src]
     p = prompt
     if mask_path and Path(mask_path).exists():

@@ -1,9 +1,15 @@
 import React from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useMatch } from "react-router-dom";
 import Lightbox from "./components/Lightbox";
 
 export default function App({ children }) {
-  const { brandId, jobId, editId } = useParams();
+  // App sits outside <Routes>, so useParams() is empty here: match the URL instead
+  const brandMatch = useMatch("/b/:brandId/*");
+  const jobMatch = useMatch("/b/:brandId/j/:jobId/*");
+  const editMatch = useMatch("/b/:brandId/j/:jobId/e/:editId");
+  const brandId = brandMatch?.params.brandId;
+  const jobId = jobMatch?.params.jobId;
+  const editId = editMatch?.params.editId;
   return (
     <div style={{ display: "grid", gridTemplateRows: "auto 1fr", height: "100%" }}>
       <Lightbox />
@@ -19,7 +25,7 @@ export default function App({ children }) {
       >
         <div style={{ display: "flex", gap: 14, alignItems: "baseline" }}>
           <Link to="/" style={{ fontWeight: 800, fontSize: 18, color: "#0b1a3a", textDecoration: "none" }}>
-            Crux — Agentic Image Editor
+            Image Content Agent
           </Link>
           {brandId && (
             <span style={{ fontSize: 13 }}>
@@ -37,9 +43,10 @@ export default function App({ children }) {
           <Link to="/workflow" style={tabBtn}>workflow</Link>
           {brandId && (
             <>
-              <a href={`/b/${brandId}`} style={tabBtn}>assets</a>
-              <a href={`/b/${brandId}/jobs`} style={tabBtn}>jobs</a>
-              <a href={`/b/${brandId}/new`} style={tabBtn}>create</a>
+              <Link to={`/b/${brandId}/chat`} style={tabBtn}>chat</Link>
+              <Link to={`/b/${brandId}`} style={tabBtn}>assets</Link>
+              <Link to={`/b/${brandId}/jobs`} style={tabBtn}>jobs</Link>
+              <Link to={`/b/${brandId}/new`} style={tabBtn}>create</Link>
             </>
           )}
         </div>

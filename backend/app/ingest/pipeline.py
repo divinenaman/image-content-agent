@@ -1,14 +1,18 @@
+import logging
 import re
 import uuid
 from pathlib import Path
 
 from .. import config, store
+from ..brief.voice import extract_design_voice, voice_images
 from ..imutil import ensure_raster
 from ..models import Asset, Grammar
-from . import classify, fonts, grid, groups, quality
-from .grammar import extract_grammar_pages
+from ..brief import style_cards
+from . import classify, fonts, grid, groups, quality, roles
+from .grammar import describe_art_style, extract_grammar_pages
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
+_log = logging.getLogger("ica.ingest")
 
 
 def _sid(*parts: str) -> str:
@@ -146,11 +150,34 @@ def _is_doc_page(p: Path) -> bool:
     return bool(re.match(r"\d{2}_\d{2}_", p.name.lower()))
 
 
+def _read_design_voice(brand_id: str, grammar: Grammar, indexed: list[Asset], log) -> None:
+    """The brand's design voice from its images (brief/voice.py): read when the
+    grammar has none or this ingest brought new reference images. A failure
+    leaves the voice as it was (planning reads it lazily later)."""
+    if grammar.design_voice and not any(a.cls == "reference" for a in indexed):
+        return
+    known = {a.id: a for a in store.load_catalog(brand_id)}
+    known.update({a.id: a for a in indexed})
+    paths = voice_images(list(known.values()))
+    if not paths:
+        return
+    try:
+        found = extract_design_voice(paths, grammar)
+    except Exception as e:  # optional enrichment: the ingest still succeeds
+        _log.warning("[ingest] %s: design voice skipped (%s)", brand_id, str(e)[:120])
+        log(f"design voice skipped ({str(e)[:60]})")
+        return
+    if found:
+        grammar.design_voice = found
+        log(f"design voice: expressiveness {found['expressiveness']}/5, {', '.join(found['signature_devices'][:3])}")
+
+
 def run_ingest(brand_id: str, root: str, on_log=None) -> dict:
     root_p = Path(root)
     files = sorted(p for p in root_p.rglob("*") if p.suffix.lower() in IMG_EXTS)
     log = on_log or (lambda m: None)
     log(f"found {len(files)} images under {root_p.name}")
+    forced = roles.read_forced(root_p)  # the user's element/reference choice for an upload
 
     new_assets: list[Asset] = []
     doc_pages: list[str] = []
@@ -248,7 +275,10 @@ def run_ingest(brand_id: str, root: str, on_log=None) -> dict:
         a = classify.item_to_asset(it, str(dest), asset_id)
         a.brand_id = brand_id
         a.folder = _folder_of(p, root_p)
+        a.source = a.source or str(p)
         new_assets.append(a)
+        if forced == "reference":
+            continue  # another brand's ad is inspiration only: never mine it for logos
 
         # harvest reusable sub-elements (logo/charm/ui card/shape) out of full images.
         # stage 1: loose crop (generous pad, no trim) so nothing gets clipped.
@@ -304,9 +334,23 @@ def run_ingest(brand_id: str, root: str, on_log=None) -> dict:
         a.quality = quality.verify_quality(a.png) if a.png else {"ok": False, "score": 0, "issues": ["no raster"]}
         indexed.append(quality.enrich(a, grammar))
 
-    # layout-first classification: element vs reference, colourway groups
+    # layout-first classification: element vs reference, colourway groups;
+    # the user's choice (this upload's, or locked earlier) wins
+    roles.apply_forced(indexed, forced)
+    roles.keep_user_roles(indexed, store.load_catalog(brand_id))
     groups.enrich_classification(indexed, grammar)
+    made = style_cards.ensure_style_cards(indexed)
+    if made:
+        log(f"style cards for {made} reference images")
     grammar.palette_refs = groups.pick_palette_refs(indexed, grammar)
+    if not grammar.art_style:
+        refs = [a.png for a in indexed if a.cls == "reference" and a.png]
+        try:
+            grammar.art_style = describe_art_style(refs)
+            log(f"art style from {min(len(refs), 4)} reference images: {grammar.art_style[:80]}")
+        except Exception as e:  # optional enrichment: the fill still works without it
+            log(f"art style skipped ({str(e)[:60]})")
+    _read_design_voice(brand_id, grammar, indexed, log)
     store.save_grammar(brand_id, grammar)
 
     final = store.upsert_assets(brand_id, indexed)

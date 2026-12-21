@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
+import useTypesets from "../lib/useTypesets";
 
 export default function BrandsPage() {
   const [brands, setBrands] = useState([]);
   const [id, setId] = useState("");
+  const [typeset, setTypeset] = useState("brand");
+  const typesets = useTypesets();
   const nav = useNavigate();
 
   useEffect(() => {
@@ -14,8 +17,8 @@ export default function BrandsPage() {
   const create = async () => {
     const bid = id.trim().toLowerCase().replace(/\s+/g, "_");
     if (!bid) return;
-    await api.createBrand(bid, id.trim());
-    nav(`/b/${bid}`);
+    await api.createBrand(bid, id.trim(), typeset);
+    nav(`/b/${bid}/chat`);  // a new brand starts in the chat: drop its kit there
   };
 
   return (
@@ -26,7 +29,7 @@ export default function BrandsPage() {
         {brands.map((b) => (
           <Link
             key={b.id}
-            to={`/b/${b.id}`}
+            to={`/b/${b.id}/chat`}
             style={{
               display: "flex",
               justifyContent: "space-between",
@@ -51,6 +54,10 @@ export default function BrandsPage() {
           placeholder="new brand id (e.g. acme)"
           style={{ flex: 1, padding: "10px 12px", borderRadius: 10, border: "1px solid #dfe5f1", font: "inherit" }}
         />
+        <select value={typeset} onChange={(e) => setTypeset(e.target.value)} title="Typography"
+                style={{ padding: "10px 12px", borderRadius: 10, border: "1px solid #dfe5f1", font: "inherit" }}>
+          {typesets.map((t) => <option key={t.id} value={t.id} title={t.about}>{t.label}</option>)}
+        </select>
         <button onClick={create} style={{ ...btn, background: "#0b1a3a", color: "#fff", border: "none" }}>
           Create brand
         </button>

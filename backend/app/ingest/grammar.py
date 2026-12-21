@@ -25,6 +25,7 @@ Output ONLY JSON with this schema:
  "logo_rules": {"colorways": [{"bg": str, "logo": str, "contrast": str, "hex": str}], "donts": [str], "placement": [str]},
  "safe_zones": {"placements": [{"name": str, "rules": [str]}]},
  "typography": {"headline_font": str, "body_font": str, "notes": str},
+ "art_style": str,
  "donts": [str]
 }
 Rules:
@@ -32,6 +33,7 @@ Rules:
 - techniques = actionable usage rules (crop, layer, break-frame, patterning limits, photo masking).
 - context_rules = conditional selection rules (funnel stage -> boldness, aspect ratio -> template family, background -> logo colourway).
 - recipes = composition recipes with role slots that group assets together. Slot roles: bg, mask, bloom, charm, logo, ui, text_headline, text_body, cta, footer.
+- art_style = one line an image model can follow: the medium and rendering style of the brand's illustrations or photography (e.g. "flat vector, chunky rounded shapes, thick soft outlines, bright flat colours"). Empty if the pages do not say.
 - Merge pages into ONE grammar. Be literal to the page text. No invention."""
 
 DOC_KINDS = ("doc", "guidelines", "lexicon", "grammar")
@@ -65,6 +67,7 @@ def extract_grammar_pages(page_paths: list[str], existing: Grammar | None = None
         logo_rules=data.get("logo_rules", {}),
         safe_zones=data.get("safe_zones", {}),
         typography=data.get("typography", {}),
+        art_style=str(data.get("art_style") or ""),
         donts=data.get("donts", []),
     )
     for r in data.get("recipes", []):
@@ -86,4 +89,24 @@ def extract_grammar_pages(page_paths: list[str], existing: Grammar | None = None
             g.palette = existing.palette
         if not g.logo_rules:
             g.logo_rules = existing.logo_rules
+        if not g.art_style:
+            g.art_style = existing.art_style
     return g
+
+
+ART_STYLE_SYSTEM = (
+    "You describe a brand's visual style for an image model. Look at the brand images and reply "
+    "with ONE line (max 40 words): the medium and rendering style they share - e.g. "
+    "'flat vector illustration, chunky rounded shapes, thick soft outlines, bright flat colours, "
+    "minimal shading'. Style only: no subjects, no brand names, no text."
+)
+
+
+def describe_art_style(image_paths: list[str]) -> str:
+    """The art style the brand's own imagery shows (used when the pages do not state one)."""
+    if not image_paths:
+        return ""
+    parts: list[dict] = [{"type": "text", "text": f"{len(image_paths)} brand images."}]
+    parts += [llm.img_part(p, detail="low") for p in image_paths[:4]]
+    line = (llm.chat_vision(ART_STYLE_SYSTEM, parts) or "").strip().strip('"').splitlines()
+    return line[0].strip().strip('"')[:300] if line else ""

@@ -27,7 +27,7 @@ flowchart TB
     U(["Creator / judge · browser :5173"]):::ui
 
     subgraph FE["Studio — React + Konva · frontend/src"]
-        ST["StudioPanel — staged trail, fill prompt,<br/>transparent full-layout reference"]:::ui
+        ST["StudioPanel — each build step in order,<br/>fill prompt, reference sent (if any)"]:::ui
         VG["VariantGallery · TrailPanel · PromptBar"]:::ui
         CE["CanvasEditor — live layers (text/image/shape),<br/>drag, rotation, draft chain"]:::ui
     end
@@ -177,12 +177,49 @@ flowchart LR
 - Remedies are **synced back into `brief.placements`** and the composite is
   rebuilt — the manifest, the Konva canvas and the trail all see the fixed state.
 
+## Readability enforced on the painting (current)
+
+The sections above describe earlier readability passes. What runs now, after the
+background is painted and again after the vision review
+(`compose/readable.py::enforce_readability`):
+
+- **Text:** WCAG contrast of the ink against the median paint under its box
+  (target 4.5, or 3.0 for large type). A near miss is closed by darkening or
+  lightening the paint under the text with a heavily feathered mask, using the
+  least strength that reaches the target, and only as far as it stays invisible
+  (5% on flat paint, up to 15% on textured paint: a stronger tone showed as a
+  grey smudge on a pale wall). Past that the ink changes: to a brand colour that
+  reaches the target, else white if white reaches it, else black. Text on a
+  solid card is measured against the card; short bold copy (headline, CTA)
+  keeps its ink down to 2:1 when ink and card are each a brand colour or
+  white/black and at least one is a brand colour (the brand's own pairing:
+  green on a white pill, white on a green pill).
+- **Art:** mean CIE Lab ΔE between the asset's edge and a ring of paint around
+  it. Below 18 it takes a colourway sibling that separates, else a thin sticker
+  outline (`style.outline = {color, width}`), drawn as a dilated silhouette by the
+  composite, the preview and the canvas editor alike.
+- **Logo:** the colourway that contrasts with the paint (`fit_logo_colorway`).
+
+Layout-first also gets a composition line in the painter's prompt (the focal
+subject lives in the part of the canvas the copy leaves most open; the copy
+areas stay open background), and after painting, copy that landed on busy
+paint moves as one block to the calmest open spot (`layout/onbg.py::settle_copy`).
+Title case keeps words that already have a capital (AI, iOS, NEW).
+
+When no vision judge answers, the winner is the design that measures best
+(copy contrast, calm paint under the copy, copy clear of art and logo:
+`layout/pick.py::measure`), never simply the first.
+
+No reference image carries glows, hazes or tone blobs: models reproduced them
+as spots. Which reference (if any) a model gets is set per image backend by
+`config.image_profile()`; see docs/WORKFLOW.md.
+
 ## The layout-first contract (fidelity core)
 
 1. **Classify** (`ingest/groups.py`) — every asset is `element` (placeable: logo,
    charm, icon, shape, UI card) or `reference` (full image/scene → inspiration +
    palette examples, never placed). Colourway variants of one element share a
-   `colorway_group` ("Xero Logo - White/Navy/Light Blue" → `logo_xero`).
+   `colorway_group` ("Acme Logo - White/Navy/Light Blue" → `logo_acme`).
 2. **Plan** (`brief/fastplan.py` + `brief/placements.py`) — placements with exact
    copy + font colours + element ids (colourway-coordinated) + shapes + `bg_fields`
    (per-region colour control for the fill prompt). `sanitize_placements` drops
@@ -191,8 +228,10 @@ flowchart LR
    **smallest** overlapping field (most specific wins).
 3. **Wireframe** (`layout/canvas.py::render_layout`) — the proof renders every
    foreground piece (brand-font text in its planned colour, exact PNGs, and all
-   shapes) at its final position over a transparent canvas. This is also the
-   **reference image** for the fill; the studio shows transparency with a checkerboard.
+   shapes) at its final position over a transparent canvas. It is the studio's
+   "layout" step (on mid-tone checks); it is no longer sent to the image model —
+   the reference is now art and logo only on white (see "Readability enforced on
+   the painting (current)").
 4. **Fill** (`compose/fill.py`) — `llm.edit_image(prompt, wireframe, strength=0.8)`
    paints the **background around the mapped foreground** as one scene (people,
    products, environments, illustration accents are all drawable). The prompt
@@ -273,33 +312,30 @@ critique) but is not on the default hot path; the readability chain above is.
 
 ```
 backend/app/
-  flow.py               orchestration: plan → wireframe → fill → composite → judge → manifest
+  flow.py               orchestration: plan → typeset → paint → logo colourway → review → composite → manifest
   llm.py                chat_text / chat_vision / chat_agent / edit_image (ref) / inpaint (mask)
-  edits.py              edit agent + 9 ops · judge_wireframe · judge_readability · repaint
+  edits.py              edit agent + 9 ops · judge_wireframe_layers · judge_readability (edit flow) · repaint
   main.py               FastAPI routes (jobs/run, edits, manifest?draft=, refs)
   store.py              brand CRUD, catalog query, job persistence (jobs/{id}.json)
   models.py             Brief · Placement · BgField · Manifest Layer · Job/Variant/EditDraft
-  brief/cohorts.py      deep-thinking planner (DEEP_PLAN=1) — zones bridged to placements
-  brief/fastplan.py     COMPOSITIONS archetypes + DESIGN_SYSTEM doctrine · llm + skeleton fallback
-  brief/placements.py   skeletons/zones · coordinate() contrast math · sanitize · field_for
-  brief/copywriter.py   copy block variants (verbatim vs generated semantics upstream)
+  brief/fastplan.py     creative-director planner: one LLM call per variant, request verbatim, no fallback
+  brief/placements.py   sanitize planner JSON · colour helpers · field_for
   brief/contact.py      contact sheet of element refs per brief
-  brief/shortlist.py    validate_affinity (logo/boldness/element warnings)
   layout/canvas.py      wireframe proof / composite — one drawing core
                         (rotation = clockwise° around piece centre · _paint_color "none"=no paint)
-  layout/judge.py       det+vision layout judge + perfect loop (off the default hot path)
-  compose/fill.py       bg_prompt (scene + field contract + palette + no-text ban) · fill · flat-field fallback
+  layout/judge.py       code collision checks (hard_failures) + fix_collisions
+  layout/system.py      mechanical typesetting: fit, safe area, stacking, pill hug (keeps the plan)
+  layout/refine.py      review on the painting: placement + readability (recolour, colourway), ≤ MAX_JUDGE_ROUNDS
+  compose/fill.py       bg_prompt (planner scene + layout guide + no-text ban) · fill · flat-field fallback
   compose/prompts.py    size helpers + legacy bake prompts
   fidelity/manifest.py  layered manifest builder (bg + shape + image + text, pre-fitted text)
   fidelity/typo.py      font resolution + text fitting + as_weight/as_int tolerant coercion
   fidelity/render.py    manifest → flattened preview (rotation passthrough, hollow-stroke aware)
   ingest/               pipeline · classify (element|reference + colorway) · groups · quality · fonts · verify
   imutil.py             SVG → PNG (cairosvg → qlmanage)
-  archive/              the old generate-then-strip path (wireframe/composer/critic/
-                        layout_tune/textfit/match) — reference only, never imported
 frontend/src/
   pages/                Brands · BrandHome (assets) · Jobs · Create · Job (trail) · Edit
-  components/           StudioPanel (staged trail + fill prompt + transparent full-layout reference) ·
+  components/           StudioPanel (build steps in real order via lib/studioSteps + fill prompt + reference sent) ·
                         CanvasEditor (Konva: raster/shape/image/text, rotation, noPaint) ·
                         VariantGallery (final composites) · TrailPanel · PromptBar · JudgeDiffPanel
   api.js                REST client + workspace file URLs
@@ -323,13 +359,16 @@ workspace/              runtime data (brand kits under assets/ — not shipped; 
   image path reads as "everything is fine") — known footgun, flagged for hardening.
 - Sizes: fill canvases 1024²-class per ratio; boxes normalized `[x,y,w,h]`
   fractions in specs, px `[x,y,w,h]` in manifest layers.
-- The archived generate-then-strip path lives under `app/archive/` for reference
-  (re-skin of pre-existing flat designs is out of scope for the layout-first path).
+- The old generate-then-strip path was removed (it is in git history before this change);
+  re-skin of pre-existing flat designs is out of scope for the layout-first path.
 
 ## Update log
 
 | Commit | Updates |
 |--------|---------|
+| _uncommitted_ | **design capability MVP**: typography presets per brand and per request (`brief/typesets.py`); display type treatments drawn by `layout/typeset.py` (case, tracking, outline, highlight, tilt, stacked lines) and mirrored in the manifest and editor; design recipes from reference boards (`brief/recipes.json`, `scripts/extract_recipes.py`) and an idea round before planning; scorecard (`app/scorecard.py`, `scripts/scorecard.py`); font lookup no longer matches substrings (Inter was resolving to SignPainter). Then: code-drawn charts (`layout/charts.py`: donut, progress, bars, dots); the painter is asked for an opaque scene and any see-through pixels are filled (they showed as black holes); styled labels keep their role size; in layout-first the reviewer may move copy up to 0.2 only to clear a face or the focal subject. |
+| b8fabd0 | **approve before generating (chat)**: the agent's `propose_design` tool posts a proposal card (brief, variants, ratio); approve plans only (`flow.plan_job` → `job.plans`); the user edits each plan (copy, idea, scene, swap/remove assets — `brief/plan_edit.py`) and then generates; `run_job` paints the approved plans. The planner now gets the canvas ratio. |
+| d9ed838 | **lean pipeline**: campaign extraction, fallback planners (fast/deep/skeletons), composition archetypes, grid + type-scale snapping, pre-fill contrast forcing (`judge_wireframe`), scrims/cards/glows (`backing`), and the post-composite readability judge removed from generation; one creative-director call per variant (request verbatim); the review pass (`layout/refine.py`) now owns readability (ink/pill recolour, logo colourway). Sections above that describe the removed steps are historical. |
 | `7a14c69` | wireframe-driven compose, text replace pass, screenshot-critique overlay fitting (pre-fill-repaint) |
 | `bdfb901` | docs: architecture notes |
 | `d0f1ae4` | **wireframe-to-fill pipeline** (fill paints the whole scene around pieces — masked inpaint/hole-fill retired), **op-based edit agent** (9 ops, `read_asset` tool, verbatim vs generated copy), **studio + recipe UX** (staged trail, copyable fill prompt, ref image) |

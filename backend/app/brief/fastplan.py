@@ -1,32 +1,35 @@
-"""Design planning — decides what a composition wants and how to get it.
+"""Design planning: an LLM creative director invents each variant.
 
-Two planners, same contract (`list[Cohort]` with the layout-first spec:
-placements + bg colour fields + bg story each):
+`plan_cohorts_llm` makes one call per variant (in parallel). The director gets
+the user's request verbatim, today's date, the brand kit (palette, typography)
+and the pool of real brand assets, and has full creative freedom inside the
+brand and what the user asked for. It returns the concept, the copy, every
+placed piece and the painter's prompt (`list[Cohort]`).
 
-- `plan_cohorts_llm`  — the design stage: an LLM invents distinct concepts as a
-  LAYOUT of placed elements (text/logo/shape/brand assets) on a blank canvas +
-  the colour-control contract for the background fill. Retrieval fetches any
-  missing wants. Falls back to…
-- `plan_cohorts_fast` — deterministic local fill from grammar recipes, composed
-  through rotating archetype skeletons (never one template).
-
-The old long-thinking planner stays behind DEEP_PLAN=1 (archived semantics).
+The only fixed rules are the ones the machinery needs: fractional rects, real
+asset ids, no text overlaps, and no lettering in the painted scene.
 """
+import contextlib
+import contextvars
 import json
+import logging
 import random
 import re
+from datetime import date
+from pathlib import Path
 
-from .. import config, llm, store
-from ..models import Cohort, CopyBlock, Grammar, Placement, SlotFill
-from .placements import (
-    element_zones,
-    fallback_placements,
-    place_element_rects,
-    sanitize_fields,
-    sanitize_placements,
-)
-from .shortlist import candidates_for_role
+from .. import llm, store
+from . import critic, progress
+from . import shortlist as shortlist_mod
+from .typesets import type_system
+from .voice import ensure_design_voice
+from ..models import Cohort, CopyBlock, Expressiveness, Grammar, SlotFill
+from .placements import sanitize_fields, sanitize_placements
 
+log = logging.getLogger("ica.plan")
+
+# a nudge per variant so parallel calls (which cannot see each other) spread out;
+# the director may depart from it
 ANGLES = [
     "witty_pain_point",
     "aspirational_gain",
@@ -34,77 +37,6 @@ ANGLES = [
     "playful_metaphor",
     "bold_contrast",
     "warm_reassurance",
-]
-
-# Composition archetypes — the skeleton a design is composed on. Rotated per
-# concept so every variant is a DIFFERENT design idea, not one template with
-# new words. (name, directive)
-COMPOSITIONS = [
-    (
-        "diagonal_tension",
-        "DIAGONAL TENSION — one big mass bleeding toward a corner (hero element or headline), a small distant counterweight opposite; everything rides a single diagonal; the middle band stays open.",
-    ),
-    (
-        "editorial_rag",
-        "EDITORIAL RAG — magazine stagger: blocks alternate left and right with wildly different widths and sizes; ragged edges; one narrow type column; a tall element as a vertical spine along one edge.",
-    ),
-    (
-        "poster_center",
-        "POSTER CENTER — one giant centred statement (headline huge and tight) IS the show; everything else tiny satellites tucked asymmetrically near the edges; one element huge at a side or tiny as a stamp; an ocean of calm around the statement.",
-    ),
-    (
-        "collage_scatter",
-        "COLLAGE SCATTER — a playful cluster of 2-3 elements tilted and overlapping in one thirds-zone; headline mid-size breaking INTO the cluster's edge; tiny type counterweight far opposite; one big void.",
-    ),
-    (
-        "split_world",
-        "SPLIT WORLD — hard split of the canvas (vertical, horizontal or diagonal band) in UNEQUAL halves (35/65 or 40/60, NEVER 50/50); type lives on one side, element mass on the other; exactly ONE piece deliberately crosses the seam.",
-    ),
-    (
-        "negative_space_hero",
-        "NEGATIVE-SPACE HERO — extreme minimalism: one huge piece in a quarter of the canvas, everything else tiny and far away; at least half the canvas is untouched calm; luxury spacing.",
-    ),
-]
-
-# nearest deterministic skeleton per archetype (fallback + fast path)
-_SKELETON_FOR = {
-    "diagonal_tension": "diagonal_tension",
-    "editorial_rag": "diagonal_tension",
-    "collage_scatter": "diagonal_tension",
-    "poster_center": "poster_center",
-    "negative_space_hero": "poster_center",
-    "split_world": "split_world",
-}
-
-_SUB = {
-    "witty_pain_point": "The admin pile loses. Every time.",
-    "aspirational_gain": "Grow without the busywork.",
-    "social_proof": "Loved by millions of small businesses.",
-    "playful_metaphor": "Give your books a day off.",
-    "bold_contrast": "Before the chaos. After the calm.",
-    "warm_reassurance": "We've got your back.",
-}
-_CTA = {
-    "witty_pain_point": "Fix it free",
-    "aspirational_gain": "Start free",
-    "social_proof": "Join them",
-    "playful_metaphor": "Try it free",
-    "bold_contrast": "See the difference",
-    "warm_reassurance": "Get started",
-}
-_STORY = {
-    "witty_pain_point": "name the pain, then land the punchline",
-    "aspirational_gain": "show the win on the other side",
-    "social_proof": "crowd energy and trust",
-    "playful_metaphor": "unexpected visual metaphor",
-    "bold_contrast": "stark before/after contrast",
-    "warm_reassurance": "calm, human, safe hands",
-}
-
-_DEFAULT_RECIPES = [
-    ("hero_photo", "photo-led hero", "lead with a photo moment", ["bg", "photo", "charm", "logo"], "balanced"),
-    ("ui_moment", "product moment", "show the product in action", ["bg", "ui", "accent", "logo"], "simple"),
-    ("charm_stack", "playful collage", "stack brand charms with energy", ["bg", "charm", "bloom", "accent", "logo"], "bold"),
 ]
 
 
@@ -116,105 +48,362 @@ def _is_element(a) -> bool:
     return True
 
 
-_META_HEADLINE = re.compile(r"^\s*(create|make|generate|design|build|give\s+me|please|now|do|produce|render)\b", re.I)
-_GENERIC_HEADLINES = ["Get ahead", "Made for your business", "Do more with less", "Grow with confidence"]
-
-
-def _headline(use_case: str) -> str:
-    core = re.split(r"[—–\-|:]", use_case, maxsplit=1)[0].strip() or use_case.strip()
-    if _META_HEADLINE.search(core):
-        # meta-instruction ("create 2 variations…") is NOT ad copy
-        return _GENERIC_HEADLINES[len(core) % len(_GENERIC_HEADLINES)]
-    words = core.replace("Get a ", "").split()
-    return " ".join(words[:8]) or "Get ahead"
-
-
 def _parse(text: str) -> dict:
-    text = re.sub(r"^```(?:json)?|```$", "", (text or "").strip(), flags=re.M).strip()
+    """The director's JSON answer; {} (no usable design) when there is none."""
     try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        m = re.search(r"\{[\s\S]*\}", text)
-        try:
-            return json.loads(m.group(0)) if m else {}
-        except json.JSONDecodeError:
-            return {}
+        return llm.parse_json_reply(text)
+    except ValueError as e:
+        log.warning("planner answer carried no JSON (%s)", str(e)[:80])
+        return {}
 
 
-def _layout(copy: CopyBlock, grammar: Grammar, catalog: list) -> tuple[list, list]:
-    return fallback_placements(copy, grammar, catalog)
+DESIGN_SYSTEM = """You are the creative director for this brand. Design ONE ad for the user's request on a blank canvas.
+You have full creative freedom inside two limits: the brand (its palette, typography, tone and real assets) and what the user asked for. Whatever the user asks for explicitly wins over your own taste.
+The design must feel personal to this brand and this request, never a template.
 
+Expressiveness: design_voice is how this brand designs (expressiveness 1 sober .. 5 expressive, its signature_devices, rendering, composition_habits, type_attitude, and what it never does); when it is empty, read the voice from the palette, type_system and reference_pool. Set a target expressiveness for THIS design: start from the brand's level and move it with the request (bold, launch, festival, celebration, party, youth culture: up; corporate, report, B2B, finance, compliance, formal notice: down). An explicit direction from the user wins over both. Then design to that level:
+- 1-2, restraint done with craft (Google-like): few elements, generous negative space, a precise grid, ONE confident visual, quiet type hierarchy with exact spacing; every detail deliberate.
+- 3, balanced: one strong idea, a clear hero and quiet support.
+- 4-5, bold and layered (Spotify- or Shopify-like): a layered, intricate composition, unexpected crops and scale jumps, overlapping planes, texture and rich rendering, type that plays with the picture.
+At every level the picture is crafted and deliberate: a specific rendering style, a named light, real texture and depth, a designed composition. Never a generic stock scene, a pale gradient, soft glow spots or bokeh blobs. Use the brand's signature devices and never do what its "never" list forbids.
 
-def _pad_slots(slots: list[SlotFill], brand_id: str, in_cohort: set[str], used: set[str], n: int) -> list[SlotFill]:
-    """(archived) fixed-count padding — the layout-first spec places exactly what
-    the design needs. Kept for the legacy deep planner only."""
-    slots = slots[:n]
-    while len(slots) < n:
-        extra = [a for a in store.load_catalog(brand_id) if a.id not in in_cohort and a.id not in used and _is_element(a)]
-        if not extra:
-            break
-        pick = extra[0]
-        in_cohort.add(pick.id)
-        used.add(pick.id)
-        slots.append(SlotFill(role="accent", asset_id=pick.id, why="fills the fixed asset count", placement="supporting element"))
-    return slots
+Today is {today}. The request is the user's own words. Words meant for the VIEWER (a headline or line they wrote, offers, prices, codes, dates, names) appear in the copy exactly as written. Instructions about the design (colours, fonts, illustration style, mascot, logo rules, layout, number of variants) are instructions to you, never copy.
 
+If the request names an occasion or season (New Year, Diwali, Black Friday, summer), the picture shows it at a glance (e.g. fireworks, diyas, snow) unless the user says otherwise; an offer, launch or announcement stays the hero.
 
-DESIGN_SYSTEM = """You are a creative director designing on a BLANK canvas. Your design is a LAYOUT of placed pieces — text, brand elements, shapes — and a brief for the background an image model will paint in the empty space AROUND them.
+This is variant {k} of {n}. {direction} If the request gives a line or direction for a specific variant number, use the one for variant {k}.
+
+How it gets made: your placed pieces (text, real brand assets, shapes) are composited in code on top of a background that an image model paints from your bg_prompt; then a vision reviewer checks placement and readability against your image_plan.
+
+When element_pool entries carry a "why", an art director chose them for this request; reference_pool entries are the brand's style references with a style_card and what to "borrow" (their craft, never their content). If paint_in_scene lists things, bg_prompt paints each of them into the scene (they are not brand assets). user_direction holds the user's own answers to questions about this design: follow them.
+
+Hard limits (the machinery needs them):
+- rect = fractions [x, y, w, h] of the canvas. Text stays inside the canvas and never overlaps other text. Text size comes from its box: give big type a big box.
+- kind "text": role headline|sub|body|cta (or stat|stat_label|source); content = the exact final string; style.color = font colour (hex), it must read on what is under it. Text has no box unless you place a shape under it (e.g. role "cta_pill").
+- Data is drawn by code, never painted: for any number worth showing as a picture use kind "shape" with style {{"shape": "chart", "chart": {{...}}}}:
+  donut {{"type": "donut", "value": 0-100, "color": hex, "track": hex}} (put its number as a text piece in the ring's centre);
+  progress {{"type": "progress", "value": 0-100, "color", "track"}} (a thin wide rect);
+  bars {{"type": "bars", "values": [numbers], "colors": [hex], "direction": "vertical"|"horizontal"}};
+  dots {{"type": "dots", "value": k, "total": n<=40, "color", "track"}} (k of n people, days...).
+  The numbers are exact; labels and values are separate text pieces beside the chart, never on bars or dots. An infographic should show most of its stats as charts, not only as big numbers.
+- Typography is a design tool, not a label: follow type_system. Set style.font on every text piece from it, and use its treatments (type_system.style_keys: case, tracking, stroke, highlight, rotation, stack) where they make the idea land: a stacked headline with one huge word, a two-colour line, an outlined echo, a highlighted label. Display type can be enormous; small copy stays quiet.
+- kind "image": asset_id = an exact id from element_pool, each asset at most once; use an asset only when it carries the idea (few or none is fine). A mascot, logo or product the user wants is its REAL asset from the pool; if the pool has none, leave it out. Every image except the logo carries style.stage: the setting it sits in within the painted scene (what it rests on or is framed by), without naming the asset, so it never floats in empty space.
+- kind "shape": style {{"shape": "rect"|"circle"|"pill", "fill": "#hex", "stroke": "#hex", "strokeWidth": n, "radius": n}}; small pieces on top of the scene (a pill, a card, a ring), never a full-canvas background.
+- bg_prompt = the complete, standalone prompt for the painter: scene, art style, palette by colour name, light and mood, and where it stays calm for the copy (light behind dark text, dark behind light text), with a setting at each image's position. The painter sees ONLY bg_prompt (never image_plan), so the visual idea must be in it: name the hero subject that carries the concept (the object, metaphor or scene), how big it is and where it sits, as the first sentence. A pale wash, soft glow or empty gradient is not a picture; calm zones behind copy are fine, but the hero must be painted. Leave the hero out only when a placed brand asset is the hero. The hero and its detail sit beside the copy, never under a text piece's rect: the copy's places stay calm. Describe shapes and proportions, never pixel or point sizes or fonts. The painter cannot write: no lettering, numbers, signs, screens, labels or symbol-shaped confetti anywhere, and nothing that exists to hold words (labelled chips or tags, captioned cards, speech bubbles with text), never the brand's assets, logo or characters (the real ones go on top), and nothing already placed (a placed flame means no painted flames).
+
+The user reads your plan and may edit it before anything is made, so disclose the whole design: the design language, what each colour does, how the pieces are arranged and why each piece is where it is.
+
 Output ONLY JSON:
-{"name": str, "angle": str, "story": str, "idea": str, "color_story": str,
- "archetype": str,
- "boldness": "bold"|"balanced"|"simple",
- "copy": {"headline": str, "sub": str, "body": [str], "cta": str},
- "placements": [{"kind": "text"|"image"|"shape", "role": str, "rect": [x,y,w,h], "content": str, "asset_id": str, "style": {}}],
- "bg_story": str,
- "bg_fields": [{"rect": [x,y,w,h], "intent": str, "color": "#hex", "why": str}],
- "palette_refs": [str]}
-
-RULES:
-1. placements = EVERY piece of the final canvas, positioned exactly. Rects are fractions [x,y,w,h] of the canvas. No text-text overlaps; text stays fully inside the canvas (one non-text piece may bleed past an edge — see rule 7).
-   - Each image placement must use a DIFFERENT asset_id — never stamp the same asset twice in one design. If the pool runs out of distinct assets, place fewer images (a clean layout beats a repeated sticker).
-   - kind "text": role headline|sub|body|cta. content = EXACT final string (FRESH ad copy marketing the brand/product; headline <= 8 words; NEVER quote the user's request). style.color = the FONT COLOUR (hex) — text has NO box/pill behind it, only font colour, so it must read on the background under it.
-   - kind "image": a PLACEABLE element from the provided element_pool ONLY (use its exact "id" in asset_id). role logo|charm|ui|accent|bloom…. Prefer the colourway (see "colorway" in the pool) that will read on the background field it sits on.
-   - kind "shape": deliberate geometry (pill, card, band, circle). style: {"shape":"rect"|"circle"|"pill","fill":"#hex","stroke":"#hex","strokeWidth":n,"radius":n}. A CTA pill under the CTA text is a shape — give the text a font colour that reads on the shape's fill. EVERY shape must CARRY MEANING (label plate, accent ring, colour band, photo frame) — name its role accordingly (accent_ring, cta_pill, band…); never a filler blob. Stroke-only ring: fill "none" + stroke "#hex". NEVER put a full-canvas background rectangle here — any shape that covers ≥35% of canvas area while spanning the full height or full width (e.g. a left/right split panel, a full-height spine) is a BACKGROUND ZONE, not a piece — it belongs in bg_fields only, where the image model paints it alive. placements shapes are small deliberate accents (pill, ring, card, badge) that sit ON TOP of the background.
-2. bg_fields = the COLOUR-CONTROL contract for the background fill. Every text placement must sit in a field whose colour carries its contrast (declare "color" as a concrete hex from the brand palette when possible). intent = what the image model paints there ("deep navy field", "warm cream calm area", "soft brand-blue gradient"). why = one line (e.g. "white headline sits here").
-3. bg_story = the DRAWN WORLD around your placed pieces — a full scene the image model paints in the empty space: people (a shop owner at the counter, two friends laughing over coffee), products and devices in use, rooms, streets, food, plants, objects, floating illustration accents. Be vivid and specific, like describing a picture; photographic or flat-illustration mood are both fine. The image model CAN draw people, characters and things — it must NEVER draw text, letters, numbers, words, logos or UI (it gets lettering wrong): no signs, menus, labels, banners or printed words anywhere in the scene — blank or abstract surfaces instead. All real copy stays on your placed pieces.
-4. palette_refs = pick up to 4 ids from reference_pool whose colour world best fits this concept — they are the brand's palette-in-use examples.
-5. Assigned angle: {angle} — commit to it. color_story must match bg_fields colours and the chosen element colourways.
-6. This IS the design: say what each piece is and how it carries the story. Exact asset ids from the pools only.
-
-COMPOSITION — assigned archetype: {comp_name}. {comp_desc}
-7. COMPOSITION IS THE DESIGN. A tidy stack of same-margin blocks is a FAIL — this must SURPRISE the creator and leave them in awe:
-   - SCALE DRAMA: the biggest piece (headline or lead element) spans 40–70% of ONE canvas dimension; the smallest type is 3–5× smaller than the biggest. Never uniform visual weight.
-   - NO MARGIN MONOCULTURE: the three text blocks must NOT share one left edge (or one right edge) — stagger x by >=0.08 between consecutive blocks, and let at least one block use a different align (left/center/right). POSTER CENTER may deliberately centre the statement.
-   - EYE PATH: place masses so the eye travels a designed route (Z, diagonal, spiral) — one big mass balanced by one small DISTANT counterweight, never symmetric halves.
-   - EXACTLY ONE deliberate rule-break is MANDATORY — a design without one FAILS. Pick one:
-     (a) BLEED — one shape or element cropped by the canvas edge (its rect must run past the edge, e.g. x+w > 1.0 or x < 0);
-     (b) OVERLAP — an image/shape sliding under a corner of a text block, or the headline riding over an element edge (glyphs must stay fully readable on their field);
-     (c) TILT — one image or shape gets style "rotation": -14..14 (degrees clockwise; never on text).
-   - POOL OF CALM: one large planned empty region where the painted world breathes — designed negative space, not leftover margins.
-   - LOGO WITH INTENT: a stamp, an anchor, or a scale moment — never a reflex corner tick.
-8. The archetype IS your skeleton — commit to it fully. Set "archetype" to its name. Every design must read as a DIFFERENT design idea, not one template with new words."""
+{{"name": str, "idea": str, "insight": str, "trend": str, "focal": str,
+ "expressiveness": {{"level": 1-5, "why": "<one line: the brand's level and how this request moves it>"}},
+ "design_language": {{"mood": "<the feeling, in a sentence>", "typography": "<fonts, weights, scale and contrast between levels>", "shapes": "<corner radii, pills, cards, lines: the shape vocabulary>", "imagery": "<illustration or photo style, rendering, light, texture>"}},
+ "composition": "<3-5 sentences: how the pieces are arranged on the canvas, the reading order, balance, alignment and where space is left open>",
+ "palette_roles": [{{"hex": "#hex", "use": "<what this colour does: background, headline ink, CTA, accent>"}}],
+ "copy_zone": "top"|"bottom"|"left"|"right"|"top left"|"top right"|"bottom left"|"bottom right",
+ "image_plan": "<5-8 sentences: the finished image as the viewer sees it, where the eye goes, and why each asset is where it is>",
+ "bg_prompt": str, "palette": ["#hex"],
+ "copy": {{"headline": str, "sub": str, "body": [str], "cta": str}},
+ "placements": [{{"kind": "text"|"image"|"shape", "role": str, "rect": [x, y, w, h], "content": str, "asset_id": str, "style": {{}}, "why": "<one line: why this piece, here, at this size>"}}],
+ "palette_refs": [str]}}
+{format}"""
 
 
-def _design_one(use_case: str, elements: list[dict], refs: list[dict], angle: str, brand: str, grammar: Grammar, comp: tuple[str, str]) -> dict:
-    palette = grammar.palette or []
+def _design_one(use_case: str, elements: list[dict], refs: list[dict], angle: str, grammar: Grammar,
+                k: int, n: int, layout: tuple[str, str] | None = None, today: str = "", ratio: str = "",
+                typeset: str = "brand", concept: dict | None = None, voice: dict | None = None,
+                extra: dict | None = None) -> dict:
+    """One variant's concept; asked again when the answer is unusable. `extra`
+    (paint_in_scene, user_direction) joins the payload."""
     payload = {
-        "use_case": use_case,
-        "brand": brand,
-        "palette": palette,
-        "typography": grammar.typography or {},
+        "request": use_case,
+        "canvas_ratio": ratio or "1:1",  # width:height — rects are fractions of this canvas
+        "brand": grammar.brand,
+        "design_voice": voice if voice is not None else grammar.design_voice,
+        "palette": grammar.palette or [],
+        "type_system": type_system(typeset, grammar),
         "element_pool": elements,
         "reference_pool": refs,
+        **(extra or {}),
     }
-    raw = llm.chat_text(
-        DESIGN_SYSTEM.replace("{angle}", angle).replace("{comp_name}", comp[0]).replace("{comp_desc}", comp[1]),
-        json.dumps(payload, ensure_ascii=False),
-        model="pro",
-        json_mode=True,
-        temperature=0.85,  # creative core — brave compositions, not tidy defaults
-    )
-    return _parse(raw) if raw else {}
+    fmt = ""
+    if layout:
+        fmt = "\n" + INFOGRAPHIC_COMPOSITION.replace("{comp_name}", layout[0]).replace("{comp_desc}", layout[1])
+    if concept:  # the idea round chose this concept: build it
+        payload["assigned_concept"] = concept
+        if (concept.get("recipe") or {}).get("user_reference"):
+            direction = ("Build the assigned_concept: its device, the picture and the type move. Its recipe is the "
+                         "user's own style reference: design in its design language and carry it into bg_prompt in "
+                         "concrete words (its lighting, camera and focus, composition and crop, colour grade, texture, "
+                         "props, setting and mood), applied to this concept and request. Not a replica, the same feel.")
+        else:
+            direction = ("Build the assigned_concept: its device, the picture and the type move. Its recipe is a craft "
+                         "reference (layout, type treatment, colour strategy), not something to copy.")
+    else:
+        direction = (f'Variants are designed separately, so commit to your own idea; as a nudge away from the obvious, '
+                     f'lean toward "{angle.replace("_", " ")}" (depart from it if the request calls for something else).')
+    system = DESIGN_SYSTEM.format(today=today or date.today().isoformat(), k=k, n=n, direction=direction, format=fmt)
+    for attempt in range(DESIGN_ATTEMPTS):
+        raw = llm.chat_text(
+            system,
+            json.dumps(payload, ensure_ascii=False),
+            model="pro",
+            json_mode=True,
+            temperature=0.85,  # creative core: brave ideas, not tidy defaults
+        )
+        design = _parse(raw) if raw else {}
+        if _usable(design):
+            return design
+        log.warning("[plan] variant %d attempt %d unusable (%d chars); asking again", k, attempt + 1, len(raw or ""))
+    return {}
+
+
+DESIGN_ATTEMPTS = 2
+
+
+def _usable(design: dict) -> bool:
+    """A concept the pipeline can build: a headline and placed pieces."""
+    copy = design.get("copy") if isinstance(design, dict) else None
+    return bool(isinstance(copy, dict) and str(copy.get("headline") or "").strip() and design.get("placements"))
+
+
+# Infographic layouts: the data is the hero, so clarity replaces rule-breaking.
+INFOGRAPHIC_LAYOUTS = [
+    (
+        "stat_grid",
+        "STAT GRID — title band on top; a 2x2 (or 3-row) grid of stat cards below, each card = rounded shape + icon + huge numeral + short label; logo and source line in a footer band.",
+    ),
+    (
+        "big_number_hero",
+        "BIG NUMBER HERO — one giant headline stat fills 40-55% of the canvas width with its label beneath; 2-3 supporting stats in a row underneath, each with an icon; title above, logo footer.",
+    ),
+    (
+        "vertical_steps",
+        "VERTICAL STEPS — a numbered path running top to bottom (or a zig-zag): 3-5 steps, each = icon + numeral/step number + one-line label, joined by a connector band or dots; title at the top, logo at the end of the path.",
+    ),
+    (
+        "comparison_split",
+        "COMPARISON SPLIT — two unequal columns (before/after, without/with, you/everyone): matching stats face each other across a divider band; the winning side is louder (brand colour); title on top, logo footer.",
+    ),
+]
+
+INFOGRAPHIC_COMPOSITION = """FORMAT — INFOGRAPHIC. Assigned layout: {comp_name}. {comp_desc}
+7. INFOGRAPHIC RULES (they replace ad composition rules):
+   - 3-5 stats, no more. Each stat = a text piece role "stat" (content = the numeral or short figure ONLY, e.g. "34M", "5 min", "92%") + a text piece role "stat_label" (<= 7 words) directly under or beside it + ideally one icon image from element_pool beside it.
+   - The numbers come from the use_case. If it gives none, use clearly plausible, rounded, brand-typical figures and add a text piece role "source" (tiny, bottom) saying "Illustrative figures".
+   - Title = the headline (<= 8 words, what the numbers mean). Optional "sub" one line. A CTA only if the use_case asks for one.
+   - Stats read in a clear order (rows left-to-right, or top-to-bottom); align them on a grid: equal card sizes, shared baselines, consistent gaps. No tilt, no bleed on text, no overlaps.
+   - Stat numerals are the biggest type after the title (or bigger for BIG NUMBER HERO); labels 3-4x smaller.
+   - Cards: rounded shapes (radius 24+) in light tints or brand colours; each stat's text colour must read on its card. Text and icons sit INSIDE their card with >= 0.03 inset from every card edge; an icon never overlaps a numeral or label (give it its own spot: top-right corner or left of the figure).
+   - The painted background stays simple: a soft brand-colour scene or gentle illustration around the edges; the stat area stays calm.
+8. Set "archetype" to the layout name."""
+
+
+def is_infographic(use_case: str) -> bool:
+    return bool(re.search(r"\b(infographic|info-graphic|stats?|statistics|data viz|by the numbers|facts and figures)\b", use_case, re.I))
+
+
+IDEATE_SYSTEM = """You are the creative director for this brand. Pitch ideas for the user's request before anything is designed.
+Today is {today}. Canvas ratio {ratio}. The request is the user's own words: honour every fact and direction in it.
+The recipes are craft from great ads and infographics: borrow their devices (a visual metaphor, a hero object doing double duty, type as image, a bold split) and adapt them to this brand and request. Never copy their content.
+Recipes marked "library_reference": true are the brand's own references an art director chose for this request, with what to "borrow": lean on their craft.
+Recipes marked "user_reference": true come from images the user gave as style references: pitch at least one idea on each of them in its design language (its composition, lighting, camera and focus, colour grade, texture, props, setting and mood, with its device, layout and type treatment), made for this request and brand. Not a replica: a new picture that clearly belongs with the reference. Never copy its words or logos.
+A strong idea is a visual twist, not a topic: the object that becomes something else (a streak flame that is a calendar, a phone that is a passport), a scale surprise, a before/after split, type that is the picture. The picture must be paintable by an image model with no lettering and without the brand's own characters (those are placed on top as real assets).
+Fit the brand's design_voice (expressiveness 1 sober .. 5 expressive), moved by the request: up for bold, launch, festival or celebration; down for corporate, report or formal; an explicit direction from the user wins. Sober ideas win by restraint and precision (one confident visual, generous space); expressive ideas by layered, intricate, unexpected pictures. Every idea promises a crafted image (a specific rendering, light and texture), never a generic stock scene or a pale gradient.
+Pitch {pitch} DIFFERENT ideas: brave, instantly readable, on brand, on brief, and as different from each other as possible. A safe "nice scene with the headline on top" is not an idea.
+
+Output ONLY JSON: {{"ideas": [{{"idea": "<one line: the concept>", "device": "<the visual idea that makes it work>",
+ "picture": "<what the painted image shows; it carries the concept>", "type_move": "<how the typography works: scale, stack, treatment>",
+ "recipe_id": "<id of the recipe it borrows from, or empty>"}}]}}"""
+
+RECIPES_PATH = Path(__file__).with_name("recipes.json")
+PITCH = 8
+RECIPE_SAMPLE = 14
+MAX_USER_REFS = 4
+MAX_LIBRARY_REFS = 4
+
+# style references the user gave for this plan (chat.py sets them around the
+# planning call; plan_cohorts_llm(references=...) passes them directly)
+_USER_REFERENCES: contextvars.ContextVar[list[dict] | None] = contextvars.ContextVar("user_references", default=None)
+
+
+@contextlib.contextmanager
+def using_references(refs: list[dict] | None):
+    """User style references for the plans made inside this block."""
+    token = _USER_REFERENCES.set(list(refs) if refs else None)
+    try:
+        yield
+    finally:
+        _USER_REFERENCES.reset(token)
+
+
+def current_user_references() -> list[dict] | None:
+    return _USER_REFERENCES.get()
+
+
+def recipes_for(use_case: str, rng: random.Random | None = None) -> list[dict]:
+    """A sample of recipes in the request's format (infographic, or ad and social)."""
+    try:
+        recipes = json.loads(RECIPES_PATH.read_text())
+    except (OSError, ValueError) as e:
+        log.warning("[plan] recipes unavailable: %s", e)
+        return []
+    want = ("infographic",) if is_infographic(use_case) else ("ad", "social")
+    pool = [r for r in recipes if r.get("format") in want] or recipes
+    return (rng or random.Random()).sample(pool, min(RECIPE_SAMPLE, len(pool)))
+
+
+def _pitch_choice(data: dict, ideas: list[dict]) -> list[int]:
+    """The pitch's own "chosen" indices (fallback when the critic fails), then the rest in order."""
+    picked = []
+    for k in data.get("chosen") or []:
+        if isinstance(k, int) and 0 <= k < len(ideas) and k not in picked:
+            picked.append(k)
+    return picked + [i for i in range(len(ideas)) if i not in picked]
+
+
+def _critic_choice(ideas: list[dict], use_case: str, grammar: Grammar, voice: dict, n: int) -> tuple[list[int], dict]:
+    """The critic's top n and its scores; ([], {}) when it fails."""
+    try:
+        scores = critic.score_ideas(ideas, use_case, grammar, voice)
+    except Exception as e:  # the critic is a boost, never a blocker
+        log.warning("[plan] critic failed: %s", str(e)[:120])
+        return [], {}
+    if not scores:
+        return [], {}
+    for i in sorted(scores, key=lambda i: -scores[i]["total"]):
+        log.info("[plan] critic %2d/50 %s — %s", scores[i]["total"], ideas[i]["idea"][:50], scores[i]["reason"][:80])
+    return critic.choose(ideas, scores, n), scores
+
+
+def _with_user_refs(order: list[int], ideas: list[dict], user_refs: list[dict] | None, n: int) -> list[int]:
+    """The chosen order, with the best idea built on each of the user's style
+    references among the first n: the user asked for that look, so the critic
+    may rank the rest but cannot drop it."""
+    ref_ids = [r.get("id") for r in user_refs or [] if r.get("id")]
+    must = []
+    for rid in ref_ids:
+        on_ref = [i for i in order if ideas[i].get("recipe_id") == rid]
+        if on_ref and not any(i in order[:n] for i in on_ref):
+            must.append(on_ref[0])
+    if not must:
+        return order
+    keep = n - min(len(must), n)
+    head = [i for i in order if i not in must][:keep] + must[:n]
+    return head + [i for i in order if i not in head]
+
+
+def ideate(use_case: str, grammar: Grammar, elements: list[dict], n: int, today: str, ratio: str = "",
+           rng: random.Random | None = None, voice: dict | None = None,
+           user_refs: list[dict] | None = None, extra: dict | None = None) -> list[dict]:
+    """The idea round: pitch PITCH concepts from matching recipes (the user's
+    style references first), then a separate critic call keeps the n
+    strongest. Each chosen concept carries its recipe. [] when the pitch fails
+    (the variants then fall back to angle nudges)."""
+    voice = grammar.design_voice if voice is None else voice
+    recipes = list(user_refs or [])[:MAX_USER_REFS + MAX_LIBRARY_REFS] + recipes_for(use_case, rng)
+    payload = {"request": use_case, "brand": grammar.brand, "palette": grammar.palette or [],
+               "art_style": grammar.art_style, "design_voice": voice or {},
+               "assets": [e["name"] for e in elements], "recipes": recipes, **(extra or {})}
+    system = IDEATE_SYSTEM.format(today=today, ratio=ratio or "1:1", pitch=max(PITCH, n + 2))
+    progress.report("pitching ideas")
+    try:
+        raw = llm.chat_text(system, json.dumps(payload, ensure_ascii=False), model="pro", json_mode=True, temperature=0.95)
+        data = _parse(raw) if raw else {}
+    except Exception as e:  # ideas are a boost, never a blocker
+        log.warning("[plan] idea round failed: %s", str(e)[:120])
+        return []
+    ideas = [i for i in (data.get("ideas") or []) if isinstance(i, dict) and i.get("idea")]
+    if not ideas:
+        return []
+    progress.report(f"picking the strongest of {len(ideas)} ideas")
+    picked, scores = _critic_choice(ideas, use_case, grammar, voice or {}, n)
+    order = _with_user_refs(picked + [i for i in _pitch_choice(data, ideas) if i not in picked], ideas, user_refs, n)
+    by_id = {r.get("id"): r for r in recipes}
+    out = [{**ideas[i], "recipe": by_id.get(ideas[i].get("recipe_id")), **({"critic": scores[i]} if i in scores else {})}
+           for i in order[:n]]
+    log.info("[plan] idea round: %d pitched, chose %s", len(ideas), [c["idea"][:50] for c in out])
+    return out
+
+
+STOPWORDS = {"the", "and", "for", "with", "our", "your", "from", "that", "this", "make", "new", "about", "into", "are"}
+ELEMENT_POOL = 28
+
+
+def _tokens(text: str) -> set[str]:
+    return {w[:-1] if w.endswith("s") and len(w) > 3 else w
+            for w in re.findall(r"[a-z0-9]{3,}", (text or "").lower()) if w not in STOPWORDS}
+
+
+def rank_elements(assets: list, use_case: str, limit: int = ELEMENT_POOL) -> list:
+    """Logos first, then by how many request words the asset's name, meaning
+    and tags share, then by id; the first `limit`."""
+    want = _tokens(use_case)
+
+    def hits(a) -> int:
+        return len(want & _tokens(" ".join([a.name, a.semantic, *a.tags])))
+
+    return sorted(assets, key=lambda a: (a.kind != "logo", -hits(a), a.id))[:limit]
+
+
+def _expressiveness(raw) -> Expressiveness | None:
+    """The director's {"level", "why"}, level clamped to 1-5; None when unreadable."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        level = max(1, min(5, int(round(float(raw.get("level"))))))
+    except (TypeError, ValueError):
+        return None
+    return Expressiveness(level=level, why=str(raw.get("why") or "").strip()[:240])
+
+
+DESIGN_LANGUAGE_KEYS = ("mood", "typography", "shapes", "imagery")
+
+
+def _design_language(raw) -> dict[str, str]:
+    """The director's design language, strings only, known keys only."""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: str(raw[k]).strip()[:600] for k in DESIGN_LANGUAGE_KEYS if isinstance(raw.get(k), str) and raw[k].strip()}
+
+
+def _palette_roles(raw) -> list[dict[str, str]]:
+    """[{hex, use}] with a real hex; anything else is dropped."""
+    out = []
+    for r in raw if isinstance(raw, list) else []:
+        if isinstance(r, dict) and re.fullmatch(r"#[0-9A-Fa-f]{6}", str(r.get("hex") or "")):
+            out.append({"hex": r["hex"].upper(), "use": str(r.get("use") or "")[:160]})
+    return out[:8]
+
+
+def _with_shortlisted(brand_id: str, catalog: list, cur: dict | None) -> list:
+    """The catalog plus shortlisted assets it leaves out (a chat-only upload)."""
+    if not cur:
+        return catalog
+    have = {a.id for a in catalog}
+    want = {e.get("id") for e in [*(cur.get("elements") or []), *(cur.get("references") or [])]} - have
+    if not want:
+        return catalog
+    return catalog + [a for a in store.load_catalog(brand_id) if a.id in want and a.kind != "doc"]
+
+
+def _pools(use_case: str, catalog: list, ref_ids: set, cur: dict | None) -> tuple[list[dict], list[dict]]:
+    """(element_pool, reference_pool): the curated shortlist when there is
+    one, else the word-ranked elements and the palette references."""
+    if cur:
+        elements = shortlist_mod.element_pool(cur, catalog)
+        if elements:
+            return elements, shortlist_mod.reference_pool(cur, catalog)
+        log.warning("[plan] the shortlist named no known element; ranking the library instead")
+    # placeable pool: true elements first; thin catalogs fall back to whatever
+    # is stampable (same pool as the deterministic planner) instead of bailing
+    placeable = [a for a in catalog if _is_element(a)] or [a for a in catalog if a.kind != "doc"]
+    elements = [shortlist_mod.element_entry(a) for a in rank_elements(placeable, use_case)]
+    refs = [
+        {"id": a.id, "name": a.name, "semantic": a.semantic, "colors": a.colors[:4]}
+        for a in catalog
+        if a.cls == "reference" and (a.id in ref_ids or not ref_ids)
+    ][:8]
+    return elements, refs
 
 
 def plan_cohorts_llm(
@@ -224,78 +413,75 @@ def plan_cohorts_llm(
     n: int = 4,
     seed: int | None = None,
     folder: str = "",
+    trajectories: list[str] | None = None,
+    ratio: str = "",
+    typeset: str = "brand",
+    references: list[dict] | None = None,
+    curation: dict | None = None,
 ) -> list[Cohort]:
+    """One Cohort per usable variant. `references` are the user's style
+    references as recipes (default: the ones set by `using_references`);
+    `curation` is the curated shortlist (default: the one set by
+    `shortlist.using_curation`; none: the library is ranked here)."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
+    # a brand with no kit yet still designs: type, shapes and a painted scene
     catalog = [a for a in store.query_assets(brand_id, folder=folder) if a.kind != "doc"]
-    if not catalog:
-        return []
-    # placeable pool: true elements first; thin catalogs fall back to whatever
-    # is stampable (same pool as the deterministic planner) instead of bailing
-    placeable = [a for a in catalog if _is_element(a)] or [a for a in catalog if a.kind != "doc"]
-    elements = [
-        {
-            "id": a.id,
-            "name": a.name,
-            "kind": a.kind,
-            "semantic": a.semantic,
-            "tags": a.tags[:5],
-            "colors": a.colors[:3],
-            "colorway": a.colorway,
-            "colorway_group": a.colorway_group,
-        }
-        for a in sorted(placeable, key=lambda a: (a.kind != "logo", a.id))[:28]
-    ]
+    cur = curation if curation is not None else shortlist_mod.current_curation()
+    catalog = _with_shortlisted(brand_id, catalog, cur)
     ref_ids = set(grammar.palette_refs or [])
-    refs = [
-        {"id": a.id, "name": a.name, "semantic": a.semantic, "colors": a.colors[:4]}
-        for a in catalog
-        if a.cls == "reference" and (a.id in ref_ids or not ref_ids)
-    ][:8]
-    if not elements:
-        return []
+    elements, refs = _pools(use_case, catalog, ref_ids, cur)
+    if cur:  # the director may name a shortlisted reference as a palette example
+        ref_ids |= {r["id"] for r in refs}
+    extra = shortlist_mod.extras(cur)
+    library_refs = shortlist_mod.reference_recipes(cur, catalog)[:MAX_LIBRARY_REFS] if cur else []
     angles = ANGLES[:]
-    comps = COMPOSITIONS[:]
+    layouts = INFOGRAPHIC_LAYOUTS[:] if is_infographic(use_case) else []
     rng = random.Random(seed)
     rng.shuffle(angles)
-    rng.shuffle(comps)
+    rng.shuffle(layouts)
     chosen = [angles[i % len(angles)] for i in range(n)]
-    chosen_comp = [comps[i % len(comps)] for i in range(n)]
+    chosen_layout = [layouts[i % len(layouts)] if layouts else None for i in range(n)]
+    today = date.today().isoformat()
+    voice = ensure_design_voice(brand_id, grammar, catalog)
+    user_refs = references if references is not None else current_user_references()
+    user_refs = list(user_refs or [])[:MAX_USER_REFS] + library_refs
+    concepts = ideate(use_case, grammar, elements, n, today, ratio, voice=voice, user_refs=user_refs or None,
+                      extra=extra)
 
     # one compact design call per concept — run them concurrently
     ideas: dict[int, dict] = {}
+    progress.report(f"designing {n} concept{'s' if n > 1 else ''}")
     with ThreadPoolExecutor(max_workers=max(1, n)) as ex:
         futs = {
-            ex.submit(_design_one, use_case, elements, refs, chosen[i], grammar.brand, grammar, chosen_comp[i]): i
+            ex.submit(_design_one, use_case, elements, refs, chosen[i], grammar, i + 1, n, chosen_layout[i], today, ratio, typeset,
+                      concepts[i] if i < len(concepts) else None, voice, extra): i
             for i in range(n)
         }
         for fut in as_completed(futs):
             i = futs[fut]
             try:
                 ideas[i] = fut.result()
-            except Exception:
+            except Exception as e:  # one failed variant must not sink the others
+                log.warning("[plan] variant %d failed: %s", i + 1, str(e)[:120])
                 ideas[i] = {}
+            if len(ideas) < n:
+                progress.report(f"designed {len(ideas)} of {n} concepts")
 
-    used: set[str] = set()
     out: list[Cohort] = []
     for i in range(n):
         c = ideas.get(i) or {}
         try:
             copy = CopyBlock.model_validate(c.get("copy") or {})
-            if not copy.headline:
-                raise ValueError("no headline")
-        except Exception:
-            copy = CopyBlock(headline=_headline(use_case), sub=_SUB["warm_reassurance"], body=["Set up in minutes."], cta="Get started")
-
+        except ValueError as e:
+            log.warning("[plan] variant %d: copy unreadable (%s); dropped", i + 1, str(e)[:80])
+            continue
         placements, promoted_bg = sanitize_placements(c.get("placements") or [], copy, catalog)
-        fields = sanitize_fields(c.get("bg_fields") or [])
-        # merge any bg-band shapes the LLM put in placements into the field list
-        if promoted_bg:
-            fields = sanitize_fields((c.get("bg_fields") or []) + promoted_bg)
-        if not any(p.kind == "text" and p.role.replace("text_", "") == "headline" for p in placements):
-            placements, fields = fallback_placements(copy, grammar, catalog, _SKELETON_FOR.get(chosen_comp[i][0], "diagonal_tension"))
-        # coordinate() removed — judge_readability sees the real composite and
-        # fixes ink/contrast on the actual painted image, which is more accurate
+        if not copy.headline or not any(p.kind == "text" for p in placements):
+            log.warning("[plan] variant %d: no usable design after %d attempts; dropped", i + 1, DESIGN_ATTEMPTS)
+            continue
+        # a full-canvas band the director placed as a shape becomes a background field
+        fields = sanitize_fields(promoted_bg)
 
         # honour per-concept colourway picks + de-dupe placed assets across concepts
         slots = [
@@ -304,16 +490,14 @@ def plan_cohorts_llm(
             if p.kind == "image" and p.asset_id
         ]
         palette_refs = [r for r in (c.get("palette_refs") or []) if isinstance(r, str) and r in ref_ids] or grammar.palette_refs or []
-        bg_story = str(c.get("bg_story") or f"{c.get('idea') or ''} — atmospheric background only, no text or logos.")
+        bg_prompt = str(c.get("bg_prompt") or "")
         idea = str(c.get("idea") or "")
-        if chosen_comp[i][0]:
-            idea = f"{chosen_comp[i][0]} — {idea}" if idea else chosen_comp[i][0]
         out.append(
             Cohort(
                 id=f"idea_{i+1}",
                 name=str(c.get("name") or f"design {i+1}"),
                 angle=str(c.get("angle") or chosen[i]),
-                story=str(c.get("story") or ""),
+                story=str(c.get("insight") or ""),
                 idea=idea,
                 color_story=str(c.get("color_story") or ""),
                 recipe_id="",
@@ -322,114 +506,23 @@ def plan_cohorts_llm(
                 slots=slots,
                 placements=placements,
                 bg_fields=fields,
-                bg_story=bg_story,
+                bg_story=bg_prompt,
                 palette_refs=palette_refs,
-            )
-        )
-        if coord_notes:
-            out[-1].idea = (out[-1].idea + " · " if out[-1].idea else "") + "colour-coordinated"
-    return out
-
-
-def plan_cohorts_fast(
-    brand_id: str,
-    use_case: str,
-    grammar: Grammar,
-    n: int = 4,
-    seed: int | None = None,
-    folder: str = "",
-) -> list[Cohort]:
-    rng = random.Random(seed)
-    catalog = store.query_assets(brand_id, folder=folder)
-    assets = [a for a in catalog if _is_element(a)] or [a for a in catalog if a.kind != "doc"]
-    if not assets:
-        return []
-
-    recipes = grammar.recipes or []
-    if not recipes:
-        from ..models import Recipe, RecipeSlot
-
-        recipes = [
-            Recipe(id=i, name=nm, intent=intent, slots=[RecipeSlot(role=r, description=r) for r in roles], boldness=b)
-            for i, nm, intent, roles, b in _DEFAULT_RECIPES
-        ]
-
-    angles = ANGLES[:]
-    rng.shuffle(angles)
-    comps = ["diagonal_tension", "poster_center", "split_world"]
-    rng.shuffle(comps)
-    used: set[str] = set()
-    out: list[Cohort] = []
-
-    for i in range(n):
-        angle = angles[i % len(angles)]
-        arch = comps[i % len(comps)]
-        recipe = recipes[i % len(recipes)]
-        slots: list[SlotFill] = []
-        in_cohort: set[str] = set()
-        for s in recipe.slots:
-            role = s.role
-            if role.startswith("text") or role in ("headline", "sub", "body", "cta", "logo_footer"):
-                continue
-            cands = candidates_for_role(role, assets, grammar)
-            fresh = [a for a in cands if a.id not in used and a.id not in in_cohort]
-            if not fresh:
-                # prefer variety across concepts — but NEVER stamp the same asset
-                # twice in one cohort; reuse an asset from another cohort first,
-                # and place fewer pieces when nothing unused is left
-                fresh = [a for a in assets if a.id not in in_cohort]
-            pool = fresh
-            if not pool:
-                continue
-            pick = pool[(i + 1) % len(pool)]
-            if "logo" not in role:
-                used.add(pick.id)
-            in_cohort.add(pick.id)
-            slots.append(
-                SlotFill(
-                    role=role,
-                    asset_id=pick.id,
-                    why=f"{pick.semantic or pick.name} — {pick.tags[0] if pick.tags else pick.kind} fits this angle",
-                    placement=f"{role} layer, per recipe '{recipe.name}'",
-                )
-            )
-
-        headline = _headline(use_case)
-        copy = CopyBlock(
-            headline=headline,
-            sub=_SUB[angle],
-            body=[f"{use_case.split('—')[0].strip()[:60]} — made simple.", "Set up in minutes."],
-            cta=_CTA[angle],
-        )
-        # deterministic layout: composed archetype skeleton, then stamp the
-        # recipe's elements into overlap-free zones against the pieces placed
-        placements, fields = fallback_placements(copy, grammar, catalog, arch)
-        taken = [p.rect for p in placements if p.kind in ("text", "shape", "image")]
-        rects = place_element_rects(len(slots), taken, zones=element_zones(arch))
-        for s, rect in zip(slots, rects):
-            placements.append(
-                Placement(kind="image", role=s.role, rect=rect, asset_id=s.asset_id, style={"fit": "contain"})
-            )
-        # coordinate() removed — judge_readability handles contrast on the real image
-
-        lead = next((a for a in assets if any(s.asset_id == a.id for s in slots)), assets[0])
-        color_story = ", ".join((lead.colors or ["brand navy"])[:2]) + f" — {_STORY[angle]}"
-        out.append(
-            Cohort(
-                id=f"idea_{i + 1}",
-                name=f"{recipe.name} · {angle.replace('_', ' ')} · {arch.replace('_', ' ')}",
-                angle=angle,
-                story=_STORY[angle],
-                idea=f"{headline}: {_STORY[angle]} ({recipe.intent}) — composed as {arch.replace('_', ' ')}",
-                color_story=color_story,
-                recipe_id=recipe.id,
-                boldness=recipe.boldness,
-                copy=copy,
-                slots=slots,
-                placements=placements,
-                bg_fields=fields,
-                bg_story=f"{_STORY[angle]} — {recipe.intent}: a full scene with people, products and illustration elements around the pieces; smooth brand-colour fields under the copy; no text, no logos.",
-                palette_refs=grammar.palette_refs or [],
+                insight=str(c.get("insight") or ""),
+                trend=str(c.get("trend") or ""),
+                copy_zone=str(c.get("copy_zone") or ""),
+                image_plan=str(c.get("image_plan") or ""),
+                bg_prompt=bg_prompt,
+                focal=str(c.get("focal") or ""),
+                expressiveness=_expressiveness(c.get("expressiveness")),
+                palette=[h for h in (c.get("palette") or []) if isinstance(h, str) and h.startswith("#")][:5],
+                design_language=_design_language(c.get("design_language")),
+                composition=str(c.get("composition") or "")[:2000],
+                palette_roles=_palette_roles(c.get("palette_roles")),
+                trajectory=(trajectories or ["layout"])[i % len(trajectories or ["layout"])],
+                inspiration=concepts[i]["recipe"]["name"] if i < len(concepts) and concepts[i].get("recipe") else "",
             )
         )
     return out
+
+

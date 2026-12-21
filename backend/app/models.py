@@ -1,5 +1,5 @@
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Brand(BaseModel):
@@ -7,6 +7,7 @@ class Brand(BaseModel):
     name: str = ""
     created: float = 0.0
     source_root: str = ""
+    typeset: str = "brand"  # type preset (brief/typesets.py); a request may pick another
 
 
 class Asset(BaseModel):
@@ -36,6 +37,12 @@ class Asset(BaseModel):
     cls: Literal["element", "reference"] = "element"
     colorway: str = ""  # "white" | "navy" | "blue" | … (colour variant of the element)
     colorway_group: str = ""  # same element in different colours shares this key
+    # "user" = the user chose cls (chat upload or the assets page); re-ingest never overrides it
+    role_lock: Literal["user", "auto"] = "auto"
+    # references: the image read as a design recipe (brief/style_cards.py); {} when none
+    style_card: dict[str, Any] = {}
+    # set on a chat-only upload: usable by that chat's designs, never listed in the library
+    chat_id: str = ""
 
 
 class LexiconEntry(BaseModel):
@@ -84,8 +91,22 @@ class Grammar(BaseModel):
     logo_rules: dict[str, Any] = {}
     safe_zones: dict[str, Any] = {}
     typography: dict[str, str] = {}
+    art_style: str = ""  # one line for the image model: medium + rendering style of the brand's imagery
     donts: list[str] = []
     palette_refs: list[str] = []  # reference asset ids — examples of the palette in use
+    # how the brand designs (brief/voice.py): expressiveness 1 sober .. 5 expressive,
+    # signature_devices, rendering, composition_habits, type_attitude, never
+    design_voice: dict[str, Any] = {}
+
+    @field_validator("typography", "palette", mode="before")
+    @classmethod
+    def _stringify(cls, v):
+        """Vision models return numbers (e.g. confidence 1.0) where strings are kept."""
+        if isinstance(v, dict):
+            return {str(k): "" if x is None else str(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [cls._stringify(x) if isinstance(x, dict) else x for x in v]
+        return v
 
 
 class CopyBlock(BaseModel):
@@ -118,6 +139,7 @@ class Placement(BaseModel):
     content: str = ""
     asset_id: str = ""
     style: dict[str, Any] = {}
+    why: str = ""  # the planner's reason for this piece and its place (shown to the user)
 
 
 class BgField(BaseModel):
@@ -155,7 +177,25 @@ class Brief(BaseModel):
     bg_fields: list[BgField] = []  # colour control for the background fill
     bg_story: str = ""  # what the image model paints in the blank space
     palette_refs: list[str] = []  # reference asset ids — palette-in-use examples
+    insight: str = ""  # the human truth the design plays on
+    trend: str = ""  # the current visual trend it commits to
+    copy_zone: str = ""  # where the painting leaves open space for the copy
+    trajectory: str = "layout"  # "layout" (layout, then paint around) | "bg" (paint, then layout on top)
+    image_plan: str = ""  # the director's treatment of the finished image (shown to the user; context for every step)
+    design_language: dict[str, str] = {}  # mood, typography, shapes, imagery (the director's design language)
+    composition: str = ""  # how the pieces are arranged: reading order, balance, open space
+    palette_roles: list[dict[str, str]] = []  # [{hex, use}]: what each colour does
+    inspiration: str = ""  # the recipe the concept borrows its craft from (brief/recipes.json)
+    bg_prompt: str = ""  # the planner's own prompt for the background painting
+    palette: list[str] = []  # the colours this design uses, dominant first
+    focal: str = ""  # the single thing the eye lands on first
     violations: list[str] = []
+
+
+class Expressiveness(BaseModel):
+    """The director's target for one design: 1 sober .. 5 expressive, and why."""
+    level: int = Field(3, ge=1, le=5)
+    why: str = ""
 
 
 class Cohort(BaseModel):
@@ -174,6 +214,19 @@ class Cohort(BaseModel):
     bg_fields: list[BgField] = []
     bg_story: str = ""
     palette_refs: list[str] = []
+    insight: str = ""  # the human truth the design plays on
+    trend: str = ""  # the current visual trend it commits to
+    copy_zone: str = ""  # where the painting leaves open space for the copy
+    trajectory: str = "layout"  # "layout" (layout, then paint around) | "bg" (paint, then layout on top)
+    image_plan: str = ""  # the director's treatment of the finished image (shown to the user; context for every step)
+    design_language: dict[str, str] = {}  # mood, typography, shapes, imagery (the director's design language)
+    composition: str = ""  # how the pieces are arranged: reading order, balance, open space
+    palette_roles: list[dict[str, str]] = []  # [{hex, use}]: what each colour does
+    inspiration: str = ""  # the recipe the concept borrows its craft from (brief/recipes.json)
+    bg_prompt: str = ""  # the planner's own prompt for the background painting
+    palette: list[str] = []  # the colours this design uses, dominant first
+    focal: str = ""  # the single thing the eye lands on first
+    expressiveness: Optional[Expressiveness] = None  # the director's target level for this design
 
 
 class CriticItem(BaseModel):
@@ -218,9 +271,10 @@ class Variant(BaseModel):
     id: str
     prompt: str = ""
     image: str = ""
+    trajectory: str = "layout"  # which way it was made: layout-first or background-first
     fill_prompt: str = ""  # the prompt prepared for image-model background generation
-    ref_image: str = ""  # the wireframe reference image sent with it
-    layout_image: str = ""  # color-corrected layout preview used by the Studio replay
+    ref_image: str = ""  # the reference image sent to the image model ("" = none: background-first)
+    layout_image: str = ""  # the wireframe: every piece on a transparent canvas (Studio "layout" step)
     fill_model: str = ""  # image model used to generate the background
     fill_error: str = ""  # non-empty when background generation failed and a fallback was used
     brief: Optional[Brief] = None
@@ -265,8 +319,10 @@ class Job(BaseModel):
     use_case: str = ""
     ratio: str = "1:1"
     n_variants: int = 4
-    status: Literal["pending", "briefing", "composing", "judging", "fixing", "selecting", "delivering", "editing", "done", "failed"] = "pending"
+    status: Literal["pending", "planning", "planned", "briefing", "composing", "judging", "fixing", "selecting", "delivering", "editing", "done", "failed"] = "pending"
     variants: list[Variant] = []
+    typeset: str = ""  # type preset for this request ("" = the brand's)
+    plans: list[Cohort] = []  # approved concepts (chat: planned, reviewed and edited before any painting)
     trail: list[TrailItem] = []
     edits: list[EditDraft] = []
     selected: str = ""

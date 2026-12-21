@@ -6,15 +6,19 @@ then shows the SCREENSHOT to the vision model and applies its size/position
 corrections — the "look at the canvas and adjust" loop a designer does.
 """
 import json
+import logging
 import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from .. import config, llm
+from .. import config, llm, store
 from ..imutil import ensure_raster
+from ..layout.canvas import _alpha_composite_clipped, outline_spec, outline_under
 from ..models import Manifest
 from .typo import fit_text_block, load_font, resolve_font_path
+
+log = logging.getLogger("ica.render")
 
 CRITIQUE_SYSTEM = """You review the text overlays of an ad composited on its design.
 For each text block you get: role, intended copy, and its box [x,y,w,h] in px on a WxH canvas.
@@ -76,7 +80,7 @@ def bake_text_styles(manifest: Manifest) -> None:
 def render_composite(design_png: str, manifest: Manifest, out_png: str) -> str:
     """Composite live layers (shape/image/text) onto the background raster —
     what the canvas shows."""
-    base = Image.open(ensure_raster(design_png)).convert("RGBA")
+    base = Image.open(ensure_raster(store.resolve_workspace_path(design_png))).convert("RGBA")
     W = int(float(manifest.canvas.get("w") or base.width))
     H = int(float(manifest.canvas.get("h") or base.height))
     if base.size != (W, H):
@@ -119,16 +123,21 @@ def render_composite(design_png: str, manifest: Manifest, out_png: str) -> str:
                 _paint(d, x, y)
             continue
         if l.type == "image" and l.src:
+            src = store.resolve_workspace_path(l.src)
             try:
-                art = Image.open(ensure_raster(l.src)).convert("RGBA")
+                art = Image.open(ensure_raster(src)).convert("RGBA")
             except Exception:
+                log.warning("image layer %s skipped: cannot open %s", l.role, src, exc_info=True)
                 continue
             art = art.resize((max(1, int(w)), max(1, int(h))))
             if abs(rot) > 0.5:
                 cx, cy = x + w / 2, y + h / 2
                 art = art.rotate(-rot, expand=True, resample=Image.BICUBIC)
                 x, y = cx - art.width / 2, cy - art.height / 2
-            base.alpha_composite(art, (int(x), int(y)))
+            if st.get("outline") is not None and outline_spec(st.get("outline")) is None:
+                log.warning("image layer %s: ignoring malformed outline %r", l.role, st.get("outline"))
+            art, pad = outline_under(art, st.get("outline"))  # sticker outline, as the composite draws it
+            _alpha_composite_clipped(base, art, int(x) - pad, int(y) - pad)
             continue
         if l.type != "text" or not (l.content or "").strip():
             continue

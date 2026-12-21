@@ -8,7 +8,7 @@ import VariantGallery from "../components/VariantGallery";
 const STAGE_TEXT = {
   pending: "queued…",
   briefing: "designing concepts · LLM wants + retrieval",
-  composing: "painting background · Seedream 5.0 Lite",
+  composing: "painting the background",
   judging: "judging design",
   fixing: "applying fixes",
   selecting: "selecting winner",
@@ -23,23 +23,32 @@ export default function JobPage() {
 
   useEffect(() => {
     let stop = false;
+    let timer = null;
+    const again = (ms) => {
+      if (!stop) timer = setTimeout(tick, ms);
+    };
     const tick = async () => {
       try {
         const j = await api.job(brandId, jobId);
-        if (!stop) setJob(j);
+        if (stop) return;
+        setJob(j);
         const gen = (j.edits || []).find((e) => e.id === "generated");
         if (gen) {
-          api.manifest(brandId, jobId, "generated").then((m) => !stop && setManifest(m)).catch(() => {});
+          api.manifest(brandId, jobId, "generated")
+            .then((m) => !stop && setManifest(m))
+            .catch((e) => console.warn("manifest not loaded yet", e));
         }
         const active = (j.status !== "done" && j.status !== "failed") || j.refining;
-        if (active) setTimeout(tick, j.refining ? 3000 : 1500);
-      } catch {
-        setTimeout(tick, 4000);
+        if (active) again(j.refining ? 3000 : 1500);
+      } catch (e) {
+        console.warn("job poll failed, retrying", e);
+        again(4000);
       }
     };
     tick();
     return () => {
       stop = true;
+      clearTimeout(timer);
     };
   }, [brandId, jobId]);
 

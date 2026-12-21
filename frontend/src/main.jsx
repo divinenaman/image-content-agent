@@ -9,6 +9,7 @@ import JobPage from "./pages/JobPage";
 import EditPage from "./pages/EditPage";
 import JobsPage from "./pages/JobsPage";
 import WorkflowPage from "./pages/WorkflowPage";
+import ChatPage from "./pages/ChatPage";
 import "./styles.css";
 
 createRoot(document.getElementById("root")).render(
@@ -18,6 +19,8 @@ createRoot(document.getElementById("root")).render(
         <Route path="/" element={<BrandsPage />} />
         <Route path="/workflow" element={<WorkflowPage />} />
         <Route path="/b/:brandId" element={<BrandHomePage />} />
+        <Route path="/b/:brandId/chat" element={<ChatPage />} />
+        <Route path="/b/:brandId/chat/:chatId" element={<ChatPage />} />
         <Route path="/b/:brandId/jobs" element={<JobsPage />} />
         <Route path="/b/:brandId/new" element={<CreatePage />} />
         <Route path="/b/:brandId/j/:jobId" element={<JobPage />} />

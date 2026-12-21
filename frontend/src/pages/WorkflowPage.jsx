@@ -1,70 +1,68 @@
 import React from "react";
 
+// Reference mode, Headspace: the same kit with two different style references.
+// Produced by the current pipeline (chat → Gemini plan → FLUX.2 klein paint → review).
 const EXAMPLES = [
   {
-    brand: "NASA",
-    note: "Artemis exploration campaign · illustrative concept",
-    kit: "/workflow/examples/nasa-kit.jpg",
-    layout: "/workflow/examples/nasa-layout.png",
-    background: "/workflow/examples/nasa-background.jpg",
-    final: "/workflow/examples/nasa-final.jpg",
+    id: "a",
+    layoutBg: "dark",
+    title: "“Wind down tonight”",
+    note: "4:5 Instagram post · reference: two Headspace Instagram posts",
+    badge: "Gemini plans · FLUX.2 klein paints · layout-first",
+    reference: "/workflow/examples/headspace-a-reference.jpg",
+    referenceNote: "Bold flat colour fields, rounded props and sleepy characters, small sparkles, a calm night palette.",
+    prompt:
+      "Flat 2D vector illustration of a serene night sky with a deep night purple solid background. A soft yellow crescent moon swoops gracefully across the lower portion with a few tiny sparkling yellow dots drifting upward. Clean minimalist graphic style with solid colour fields…",
   },
   {
-    brand: "Xero",
-    note: "Small-business campaign · illustrative concept",
-    kit: "/workflow/examples/xero-kit.jpg",
-    layout: "/workflow/examples/xero-layout.png",
-    background: "/workflow/examples/xero-background.jpg",
-    final: "/workflow/examples/xero-final.jpg",
+    id: "b",
+    layoutBg: "light",
+    title: "“Breathe into stress”",
+    note: "4:5 Instagram post · reference: the Headspace website’s pink banner",
+    badge: "Gemini plans · FLUX.2 klein paints · repainted background-first after review",
+    reference: "/workflow/examples/headspace-b-reference.jpg",
+    referenceNote: "Soft pink field, friendly flat shapes in orange, yellow and blue, lots of calm space.",
+    prompt:
+      "Flat vector illustration on a solid soft pastel pink background. On the left side, a friendly rounded character profile in solid electric blue with eyes peacefully closed, exhaling a single continuous monoline spiral in sunshine yellow that loops outward…",
   },
 ];
 
 const STAGES = [
-  {
-    key: "kit",
-    title: "01 · Brand input",
-    detail: "Brief + selected brand imagery, marks, palette, and rules.",
-  },
-  {
-    key: "layout",
-    title: "02 · Plan",
-    detail: "Exact copy and assets placed on a transparent canvas.",
-    checkerboard: true,
-  },
-  {
-    key: "background",
-    title: "03 · Generate",
-    detail: "A text-free Seedream scene; exact foreground is added after generation.",
-  },
-  {
-    key: "final",
-    title: "04 · Composite",
-    detail: "Code overlays the exact foreground; text stays crisp.",
-  },
+  { key: "kit", title: "01 · Brand kit", detail: "Logo in two colourways, palette (Headspace Orange #F47D31), type and logo rules." },
+  { key: "layout", title: "02 · Layout", detail: "Exact copy and the real logo placed on a transparent canvas.", checkerboard: true },
+  { key: "background", title: "03 · Paint", detail: "A text-free scene in the reference's look, around the layout." },
+  { key: "final", title: "04 · Composite + review", detail: "Code draws the layout on the scene; a vision judge checks it." },
 ];
 
+const stageImage = (example, key) =>
+  key === "kit"
+    ? "/workflow/examples/headspace-kit.jpg"
+    : `/workflow/examples/headspace-${example.id}-${key}.${key === "layout" ? "png" : "jpg"}`;
+
 const PIPELINE = [
-  ["Brief + brand kit", "assets · rules · palette"],
-  ["Plan", "copy · placements · contrast"],
-  ["Generate", "Seedream 5.0 Lite · background"],
-  ["Composite", "exact text · real assets · layers"],
-  ["Edit + export", "move · resize · rewrite · replace"],
+  ["Chat", "brief · brand kit · style references"],
+  ["Propose + approve", "ratio · variants · type preset"],
+  ["Plan", "ideas · copy · placements · painter prompt"],
+  ["Paint", "layout-first or background-first"],
+  ["Review", "vision judge fixes, ranks variants"],
+  ["Edit + export", "live layers · repaint background"],
 ];
 
 export default function WorkflowPage() {
   return (
     <main className="workflow-page">
       <header className="workflow-intro">
-        <div className="workflow-kicker">CRUX · LAYOUT-FIRST IMAGE PIPELINE</div>
+        <div className="workflow-kicker">IMAGE CONTENT AGENT · BRAND KIT + REFERENCE → LAYERED AD</div>
         <h1>Brand kit in. Editable creative out.</h1>
         <p>
-          A technical overview of how Crux plans an ad before image generation,
-          keeps brand elements deterministic, and returns a layered canvas rather
-          than a flattened image.
+          A chat agent turns a brief, the brand kit and any style references you drop in into
+          a plan you approve. The image model paints only the scene; code places the real logo
+          and live text, and a vision judge reviews the result. You get a layered canvas, not a
+          flattened image.
         </p>
       </header>
 
-      <section className="workflow-pipeline" aria-label="Crux end-to-end pipeline">
+      <section className="workflow-pipeline" aria-label="End-to-end pipeline">
         {PIPELINE.map(([title, detail], index) => (
           <React.Fragment key={title}>
             <div className="workflow-node">
@@ -81,26 +79,37 @@ export default function WorkflowPage() {
       <section className="workflow-technical">
         <div className="workflow-section-heading">
           <div>
-            <div className="workflow-kicker">WHAT EACH STAGE PRODUCES</div>
-            <h2>Same pipeline, different brand systems.</h2>
+            <div className="workflow-kicker">REFERENCE MODE · HEADSPACE</div>
+            <h2>Same brand kit, two references, two looks.</h2>
           </div>
-          <p>Transparent previews are shown on a checkerboard.</p>
+          <p>
+            Not a replica: the agent learns each reference's composition, lighting, props and
+            mood, and pitches ideas in that language. Words and logos in a reference are never
+            copied; the brand's own logo and copy are placed by code.
+          </p>
         </div>
 
         {EXAMPLES.map((example) => (
-          <article className="workflow-example" key={example.brand}>
+          <article className="workflow-example" key={example.id}>
             <div className="workflow-example-heading">
               <div>
-                <h3>{example.brand}</h3>
+                <h3>{example.title}</h3>
                 <p>{example.note}</p>
               </div>
-              <span className="workflow-model-badge">Seedream 5.0 Lite · T2I sample</span>
+              <span className="workflow-model-badge">{example.badge}</span>
             </div>
+            <figure className="workflow-reference">
+              <img src={example.reference} alt={`Style reference for ${example.title}`} loading="lazy" />
+              <figcaption>
+                <b>Style reference</b>
+                <span>{example.referenceNote}</span>
+              </figcaption>
+            </figure>
             <div className="workflow-stage-grid">
               {STAGES.map((stage) => (
                 <figure className="workflow-stage" key={stage.key}>
-                  <div className={`workflow-stage-image${stage.checkerboard ? " checkerboard" : ""}`}>
-                    <img src={example[stage.key]} alt={`${example.brand} — ${stage.title}`} loading="lazy" />
+                  <div className={`workflow-stage-image${stage.checkerboard ? ` checkerboard ${example.layoutBg}` : ""}`}>
+                    <img src={stageImage(example, stage.key)} alt={`Headspace — ${stage.title}`} loading="lazy" />
                   </div>
                   <figcaption>
                     <b>{stage.title}</b>
@@ -111,15 +120,11 @@ export default function WorkflowPage() {
             </div>
             <div className="workflow-layer-strip">
               <div>
-                <b>05 · Editable output</b>
-                <span>
-                  Manifest-backed layers: background raster · image assets · shapes · live text.
-                  Edit copy or geometry independently; repaint the background without flattening
-                  the foreground.
-                </span>
+                <b>Painter brief, from the plan</b>
+                <span className="workflow-prompt">“{example.prompt}”</span>
               </div>
               <div className="workflow-layer-tags" aria-label="Editable layer types">
-                {["Background", "Brand asset", "Shape", "Text"].map((layer) => (
+                {["Background", "Brand asset", "Text"].map((layer) => (
                   <span key={layer}>{layer}</span>
                 ))}
               </div>
@@ -133,30 +138,31 @@ export default function WorkflowPage() {
           <div className="workflow-kicker">DATA FLOW</div>
           <h2>Models propose. Code owns fidelity.</h2>
           <ol>
-            <li><b>Ingest:</b> index the brand kit into assets, metadata, palette, and rules.</li>
-            <li><b>Plan:</b> produce a brief, exact copy, placements, and a contrast-aware layout.</li>
-            <li><b>Render proof:</b> draw the selected foreground to a transparent PNG.</li>
-            <li><b>Generate background:</b> send the proof and art direction to Seedream 5.0 Lite Edit.</li>
-            <li><b>Composite + package:</b> draw exact copy/assets over the background and save a layered manifest.</li>
+            <li><b>Ingest:</b> index the brand kit into placeable elements (logos, icons, mascots) and references, with palette and rules.</li>
+            <li><b>Chat:</b> the agent keeps one conversation per chat, reads your style references and proposes ratio, variants and type; you approve.</li>
+            <li><b>Plan:</b> ideas from design recipes and your references; a critic keeps the strongest (always one built on your reference); the designer writes exact copy, placements and the painter prompt.</li>
+            <li><b>Paint:</b> layout-first (the painter sees the wireframe) or background-first (a vision art director places the pieces on the scene). OpenAI gpt-image or Cloudflare FLUX.2 klein; the painter draws no text or logos.</li>
+            <li><b>Review + package:</b> a vision judge fixes placement and readability, ranks the variants, and the winner is saved as a layered manifest.</li>
           </ol>
         </article>
         <article>
           <div className="workflow-kicker">WHAT YOU CAN DO NEXT</div>
           <h2>Iterate at the layer you mean.</h2>
           <ul>
-            <li>Generate multiple layout concepts and aspect ratios from one brief.</li>
+            <li>Drop a style reference in chat to change the look without changing the brand.</li>
+            <li>Edit the plan (copy, painter prompt) before anything is painted.</li>
             <li>Rewrite or restyle text without asking an image model to redraw it.</li>
             <li>Move, resize, or replace brand assets and shapes on the canvas.</li>
-            <li>Request a background change while preserving the live foreground layers.</li>
-            <li>Inspect prompts, reference images, generated backgrounds, and final composites.</li>
+            <li>Repaint the background while the live foreground layers stay.</li>
+            <li>View or copy the exact painter prompt for every variant.</li>
           </ul>
         </article>
       </section>
       <p className="workflow-disclaimer">
-        NASA and Xero are shown as illustrative, independently created examples—not official
-        campaigns or endorsements. These clean sample backgrounds use Seedream 5.0 Lite text-to-image.
-        Seedream 5.0 Lite Edit is the configured default for new jobs and receives the layout reference;
-        it can echo pixels from that reference, so background separation is not guaranteed by the model.
+        Illustrative, independently created examples—not official Headspace campaigns or
+        endorsements. The logo is the public-domain Headspace logo from Wikimedia Commons. The
+        style references are screenshots of Headspace's own posts and website, used only as
+        style input; their words and artwork are not reused.
       </p>
     </main>
   );

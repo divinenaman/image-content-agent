@@ -12,11 +12,15 @@ model the same way generation does: the UPDATED layers render as a wireframe
 leave under the pieces. The pieces stay live layers — nothing is baked.
 """
 import json
+import logging
 import re
 from pathlib import Path
 
 from . import llm
+from .fsutil import atomic_write_text
 from .models import Manifest
+
+log = logging.getLogger("ica.edits")
 
 OPS = {
     "edit",
@@ -212,6 +216,7 @@ def classify_edit(instruction: str, manifest: dict, brand_id: str = "") -> dict:
 
         catalog = store.load_catalog(brand_id) if brand_id else []
     except Exception:
+        log.warning("edit classifier: catalog for %s unavailable", brand_id, exc_info=True)
         catalog = []
     payload = {
         "instruction": instruction,
@@ -254,6 +259,7 @@ def classify_edit(instruction: str, manifest: dict, brand_id: str = "") -> dict:
         if not data:
             raise ValueError("empty classify response")
     except Exception:
+        log.warning("edit classifier failed; using the keyword heuristic", exc_info=True)
         data = _heuristic_edit(instruction)
     return {"ops": _clean_ops(data.get("ops"))}
 
@@ -286,10 +292,7 @@ def load_manifest(path: str | Path) -> dict:
 
 
 def save_manifest(path: str | Path, data: dict) -> str:
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, indent=2, ensure_ascii=False))
-    return str(p)
+    return str(atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False)))
 
 
 def design_path_of(manifest: dict) -> str:
@@ -313,6 +316,7 @@ def refit_text(manifest: dict) -> dict:
     try:
         m = Manifest.model_validate(manifest)
     except Exception:
+        log.warning("refit_text: manifest does not validate; text left as is", exc_info=True)
         return manifest
     bake_text_styles(m)
     return m.model_dump()
@@ -325,6 +329,7 @@ def preview_of(manifest: dict, design_src: str, out_path: Path) -> str:
     try:
         m = Manifest.model_validate(manifest)
     except Exception:
+        log.warning("preview_of: manifest does not validate; no preview rendered", exc_info=True)
         return design_src
     bake_text_styles(m)
     return render_composite(design_src or design_path_of(manifest), m, str(out_path))
@@ -578,23 +583,17 @@ def _lum(c: str) -> float:
 
 
 def _cr(a: str, b: str) -> float:
-    """WCAG-style contrast ratio between two hex colours."""
-    la, lb = _lum(a) / 255.0, _lum(b) / 255.0
-    hi, lo = max(la, lb), min(la, lb)
-    return (hi + 0.05) / (lo + 0.05)
+    """WCAG contrast ratio between two hex colours (relative luminance)."""
+    from . import brand_colors
+
+    return brand_colors.contrast(a, b)
 
 
-def _readable_ink(bg: str) -> str:
-    return "#FFFFFF" if _lum(bg) < 140 else "#000856"
+def _readable_ink(bg: str, palette=None) -> str:
+    from . import brand_colors
 
+    return brand_colors.readable_ink(bg, palette)
 
-def _rects_overlap(a, b) -> bool:
-    try:
-        ax, ay, aw, ah = [float(v) for v in a]
-        bx, by, bw, bh = [float(v) for v in b]
-    except Exception:
-        return False
-    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
 
 
 def _container_fill(role: str, fills: dict[str, str]) -> str | None:
@@ -607,41 +606,9 @@ def _container_fill(role: str, fills: dict[str, str]) -> str | None:
     return None
 
 
-def judge_wireframe(brief) -> list[str]:
-    """Deterministic readability judgement of the wireframe (before fill).
-
-    Flags pieces that won't read and remedies them:
-    - label vs its container shape → change of TEXT colour
-    - text vs the colour field it sits on → change of BACKGROUND (the field)"""
-    from .brief.placements import _intent_hex
-
-    notes: list[str] = []
-    shapes = {p.role: (p.style or {}).get("fill") or "" for p in (brief.placements or []) if p.kind == "shape"}
-    for p in brief.placements or []:
-        if p.kind != "text" or not (p.content or "").strip():
-            continue
-        st = dict(p.style or {})
-        ink = st.get("color") or "#000856"
-        cont = _container_fill(p.role, shapes)
-        if cont and _cr(ink, cont) < 3.0:
-            new = _readable_ink(cont)
-            st["color"] = new
-            p.style = st
-            notes.append(f"⚠ contrast: {p.role} ink {ink} on {cont} → text set {new}")
-            ink = new
-        for f in brief.bg_fields or []:
-            if not _rects_overlap(p.rect, f.rect):
-                continue
-            fcol = f.color or _intent_hex(f.intent, "")
-            if fcol and _cr(ink, fcol) < 3.0:
-                newf = _field_hex(ink)
-                f.color = newf
-                notes.append(f"⚠ contrast: {p.role} ink {ink} on field {fcol} → background field set {newf}")
-    return notes
-
 
 def judge_wireframe_layers(manifest: dict) -> tuple[dict, list[str]]:
-    """Same judgement over manifest layers (edit flow) — container clashes only;
+    """Readability over manifest layers (edit flow): a label against its container only;
     the fields are derived from the inks at prompt time, so ink fixes keep them
     consistent."""
     notes: list[str] = []
@@ -650,7 +617,7 @@ def judge_wireframe_layers(manifest: dict) -> tuple[dict, list[str]]:
         if l.get("type") != "text" or l.get("role") in ("background", "design") or not (l.get("content") or "").strip():
             continue
         st = dict(l.get("style") or {})
-        ink = st.get("color") or "#000856"
+        ink = st.get("color") or "#111111"
         cont = _container_fill(l.get("role") or "", shapes)
         if cont and _cr(ink, cont) < 3.0:
             new = _readable_ink(cont)
@@ -791,9 +758,9 @@ def _field_hex(ink: str) -> str:
     try:
         r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
     except Exception:
-        return "#FFF8E7"
+        return "#F7F7F7"
     lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    return "#000856" if lum > 140 else "#FFF8E7"
+    return "#1A1A1A" if lum > 140 else "#F7F7F7"
 
 
 def wire_from_manifest(manifest: dict, out_path: Path | str) -> str:
@@ -870,7 +837,7 @@ def repaint_background(
 
         grammar = store.load_grammar(brand_id) if brand_id else None
     except Exception:
-        pass
+        log.warning("repaint: grammar for %s unavailable; painting without it", brand_id, exc_info=True)
     prompt = bg_prompt_edit(manifest, intent, grammar, field_overrides=field_overrides)
     ratio = manifest.get("ratio") or "1:1"
     size = {"1:1": "1024x1024", "4:5": "1024x1280", "9:16": "1024x1536", "16:9": "1536x1024"}.get(ratio, "1024x1024")
