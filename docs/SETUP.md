@@ -46,7 +46,7 @@ generation waits until its batch is done, so the chat shows the result late.
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-nohup .venv/bin/python ../workspace/serve.py > /tmp/crux-server.log 2>&1 &
+nohup .venv/bin/python ../workspace/serve.py > /tmp/ica-server.log 2>&1 &
 curl http://127.0.0.1:8000/api/health   # → {"ok":true, ...}
 ```
 

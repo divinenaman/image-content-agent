@@ -14,7 +14,7 @@ from . import config, edits, flow, ingest_runner, jobguard, manual_save, store
 from .ingest import roles
 from .ids import is_valid_id, validate_id, validate_optional_id
 
-log = logging.getLogger("crux.api")
+log = logging.getLogger("ica.api")
 PATH_IDS = ("brand_id", "job_id", "chat_id", "edit_id", "msg_id", "ref_id")
 
 
@@ -34,7 +34,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Crux Agentic Image Editor", lifespan=lifespan, dependencies=[Depends(_check_path_ids)])
+app = FastAPI(title="Image Content Agent", lifespan=lifespan, dependencies=[Depends(_check_path_ids)])
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
@@ -357,7 +357,7 @@ def _edit_safe(brand_id: str, job_id: str, parent: str, instruction: str, runner
         else:
             create_edit_draft(brand_id, job_id, parent, instruction, edit_id, prev_status)
     except Exception as e:
-        logging.getLogger("crux.edit").exception("[%s] edit on %s failed", job_id, parent)
+        logging.getLogger("ica.edit").exception("[%s] edit on %s failed", job_id, parent)
         marked = jobguard.fail_edit(brand_id, job_id, prev_status, str(e), edit_id)
         if chat_id and not marked:  # no failed draft for the chat watcher to report
             chat_mod.post(brand_id, chat_id, "assistant", f"The edit failed: {str(e)[:200]}", job_id=job_id)

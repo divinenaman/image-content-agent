@@ -26,7 +26,7 @@ from .voice import ensure_design_voice
 from ..models import Cohort, CopyBlock, Expressiveness, Grammar, SlotFill
 from .placements import sanitize_fields, sanitize_placements
 
-log = logging.getLogger("crux.plan")
+log = logging.getLogger("ica.plan")
 
 # a nudge per variant so parallel calls (which cannot see each other) spread out;
 # the director may depart from it

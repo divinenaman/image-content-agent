@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-_log = logging.getLogger("crux.config")
+_log = logging.getLogger("ica.config")
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / "backend" / ".env")
@@ -63,12 +63,12 @@ def _env_list(name: str, default: str) -> list[str]:
 
 
 # browser origins allowed to call the API (the Vite dev server by default)
-CORS_ORIGINS = _env_list("CRUX_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+CORS_ORIGINS = _env_list("ICA_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 # /ingest limits: how many image files one run may index, upload size per file
-INGEST_MAX_FILES = int(os.getenv("CRUX_INGEST_MAX_FILES", "500"))
-UPLOAD_MAX_BYTES = int(os.getenv("CRUX_UPLOAD_MAX_BYTES", str(25 * 1024 * 1024)))
+INGEST_MAX_FILES = int(os.getenv("ICA_INGEST_MAX_FILES", "500"))
+UPLOAD_MAX_BYTES = int(os.getenv("ICA_UPLOAD_MAX_BYTES", str(25 * 1024 * 1024)))
 # an upload queued behind a running ingest gives up waiting after this long
-INGEST_WAIT_S = float(os.getenv("CRUX_INGEST_WAIT_S", "1800"))
+INGEST_WAIT_S = float(os.getenv("ICA_INGEST_WAIT_S", "1800"))
 
 
 def ingest_roots() -> list[Path]:

@@ -17,7 +17,7 @@ from . import chat, store
 from .ingest.roles import is_extracted
 from .models import Asset
 
-log = logging.getLogger("crux.chat")
+log = logging.getLogger("ica.chat")
 
 MAX_PINS = 12
 

@@ -20,7 +20,7 @@ from . import llm
 from .fsutil import atomic_write_text
 from .models import Manifest
 
-log = logging.getLogger("crux.edits")
+log = logging.getLogger("ica.edits")
 
 OPS = {
     "edit",

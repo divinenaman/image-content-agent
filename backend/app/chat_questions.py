@@ -11,7 +11,7 @@ import logging
 
 from . import chat
 
-log = logging.getLogger("crux.chat")
+log = logging.getLogger("ica.chat")
 
 MAX_BEFORE_PROPOSAL = 3  # the agent asks at most this many before it proposes
 MAX_OPTIONS = 6

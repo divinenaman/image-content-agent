@@ -17,7 +17,7 @@ from .brief import style_cards
 from .ids import validate_asset_id
 from .ingest import groups
 
-log = logging.getLogger("crux.api")
+log = logging.getLogger("ica.api")
 router = APIRouter()
 
 

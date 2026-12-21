@@ -13,7 +13,7 @@ from pathlib import Path
 from .. import llm, store
 from ..models import Asset, Grammar
 
-log = logging.getLogger("crux.voice")
+log = logging.getLogger("ica.voice")
 
 MAX_IMAGES = 6
 FEW_REFS = 3  # under this many references, the logo and elements show the voice too

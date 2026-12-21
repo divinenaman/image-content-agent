@@ -28,7 +28,7 @@ def _flock(key: str) -> threading.Lock:
         return _fin_locks.setdefault(key, threading.Lock())
 
 
-log = logging.getLogger("crux.job")
+log = logging.getLogger("ica.job")
 
 
 def _log(job: Job, msg: str):

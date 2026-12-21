@@ -10,7 +10,7 @@ import logging
 
 from .ids import is_asset_id
 
-log = logging.getLogger("crux.chat")
+log = logging.getLogger("ica.chat")
 
 TOOLS = [
     {"type": "function", "function": {

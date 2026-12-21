@@ -52,7 +52,7 @@ export default function WorkflowPage() {
   return (
     <main className="workflow-page">
       <header className="workflow-intro">
-        <div className="workflow-kicker">CRUX · BRAND KIT + REFERENCE → LAYERED AD</div>
+        <div className="workflow-kicker">IMAGE CONTENT AGENT · BRAND KIT + REFERENCE → LAYERED AD</div>
         <h1>Brand kit in. Editable creative out.</h1>
         <p>
           A chat agent turns a brief, the brand kit and any style references you drop in into
@@ -62,7 +62,7 @@ export default function WorkflowPage() {
         </p>
       </header>
 
-      <section className="workflow-pipeline" aria-label="Crux end-to-end pipeline">
+      <section className="workflow-pipeline" aria-label="End-to-end pipeline">
         {PIPELINE.map(([title, detail], index) => (
           <React.Fragment key={title}>
             <div className="workflow-node">

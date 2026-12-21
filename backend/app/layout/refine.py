@@ -39,7 +39,7 @@ from PIL import Image
 from ..models import Brief, Placement
 from .onbg import _bounds, _describe, _gridded, _overlap, _units
 
-log = logging.getLogger("crux.refine")
+log = logging.getLogger("ica.refine")
 
 MIN_SCALE, MAX_SCALE = 0.5, 1.5
 MIN_LOGO_SCALE = 0.25  # a logo planned as a giant hero may need to become a sign-off

@@ -18,7 +18,7 @@ from ..layout.canvas import _alpha_composite_clipped, outline_spec, outline_unde
 from ..models import Manifest
 from .typo import fit_text_block, load_font, resolve_font_path
 
-log = logging.getLogger("crux.render")
+log = logging.getLogger("ica.render")
 
 CRITIQUE_SYSTEM = """You review the text overlays of an ad composited on its design.
 For each text block you get: role, intended copy, and its box [x,y,w,h] in px on a WxH canvas.

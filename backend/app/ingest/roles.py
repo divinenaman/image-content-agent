@@ -14,9 +14,9 @@ from pathlib import Path
 
 from ..models import Asset
 
-log = logging.getLogger("crux.ingest")
+log = logging.getLogger("ica.ingest")
 
-ROLES_FILE = ".crux_roles.json"
+ROLES_FILE = ".asset_roles.json"
 CLASSES = ("element", "reference")
 
 

@@ -1,6 +1,6 @@
-# Crux: from brand kit to editable creative
+# Image Content Agent: from brand kit to editable creative
 
-Crux turns a campaign brief and a brand kit into image concepts whose layout,
+Image Content Agent turns a campaign brief and a brand kit into image concepts whose layout,
 copy, and brand assets remain editable after generation. Its defining choice is
 to plan and render the foreground **before** generating pixels.
 
@@ -381,7 +381,7 @@ chat's designs can place it, the library never lists it.
   full-bleed scene behind the pieces.
 
 The model is responsible for the background, not exact copy composition. For an
-edit, Crux sends the art-only reference (no text) and asks for a text-free
+edit, Image Content Agent sends the art-only reference (no text) and asks for a text-free
 scene around the mapped foreground. Since edit models can copy or
 reinterpret visible reference pixels, the final compositor draws the real text
 and assets again. That preserves the exact foreground but **does not guarantee**

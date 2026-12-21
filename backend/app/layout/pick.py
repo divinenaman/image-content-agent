@@ -20,7 +20,7 @@ from PIL import Image
 from .. import llm
 from ..models import Variant
 
-log = logging.getLogger("crux.pick")
+log = logging.getLogger("ica.pick")
 
 RUBRIC = ("idea", "distinctiveness", "brand_fit", "craft", "readability")
 

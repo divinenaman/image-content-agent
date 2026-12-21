@@ -45,7 +45,7 @@ _BG_WORDLESS = (
 def _no_text_line() -> str:
     return _BG_WORDLESS if config.IMAGE_BACKEND == "cloudflare" else _BG_FORBID
 
-log = logging.getLogger("crux.fill")
+log = logging.getLogger("ica.fill")
 
 
 def _size_str(ratio: str) -> str:

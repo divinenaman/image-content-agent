@@ -33,7 +33,7 @@ from ..layout.canvas import asset_paste_box, canvas_size
 from ..models import Brief, Placement
 from . import backing
 
-log = logging.getLogger("crux.readable")
+log = logging.getLogger("ica.readable")
 
 BODY_TARGET = 4.5  # WCAG AA, normal text
 LARGE_TARGET = 3.0  # WCAG AA, large text

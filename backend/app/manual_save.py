@@ -14,7 +14,7 @@ from . import edits, jobguard, store
 from .fidelity.render import bake_text_styles, render_composite
 from .models import EditDraft, Job, Manifest
 
-log = logging.getLogger("crux.manual")
+log = logging.getLogger("ica.manual")
 
 SAVABLE = ("done", "editing")  # never while a run is rebuilding the job
 

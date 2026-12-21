@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import config, flow
 
-log = logging.getLogger("crux.ingest")
+log = logging.getLogger("ica.ingest")
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".svg")
 _state: dict[str, dict] = {}

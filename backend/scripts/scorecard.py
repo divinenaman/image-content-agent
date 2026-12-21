@@ -1,7 +1,7 @@
 """Generate the fixed briefs end to end and grade every design.
 
     .venv/bin/python scripts/scorecard.py --brand duolingo [--typeset poster_condensed]
-        [--variants 1] [--only newyear_story,launch_ad] [--refs ~/Desktop/crux] [--workers 3]
+        [--variants 1] [--only newyear_story,launch_ad] [--refs ~/Desktop/refs] [--workers 3]
 
 Writes workspace/scorecards/<time>/report.md and scores.json. Each brief runs
 the real pipeline (plan, paint, review, composite), so it costs image calls.
@@ -42,7 +42,7 @@ def main() -> None:
     ap.add_argument("--typeset", default="")
     ap.add_argument("--variants", type=int, default=1)
     ap.add_argument("--only", default="")
-    ap.add_argument("--refs", default="~/Desktop/crux")
+    ap.add_argument("--refs", default="~/Desktop/refs")
     ap.add_argument("--workers", type=int, default=3)
     args = ap.parse_args()
     logs.setup()
@@ -56,7 +56,7 @@ def main() -> None:
     label = f"{args.brand} · typeset {args.typeset or 'brand default'} · {time.strftime('%Y-%m-%d %H:%M')}"
     (out / "scores.json").write_text(json.dumps({"label": label, "means": means, "rows": rows}, indent=1))
     (out / "report.md").write_text(scorecard.report(rows, means, label))
-    logging.getLogger("crux.scorecard").info("mean %s -> %s", means, out / "report.md")
+    logging.getLogger("ica.scorecard").info("mean %s -> %s", means, out / "report.md")
 
 
 if __name__ == "__main__":

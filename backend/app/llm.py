@@ -25,7 +25,7 @@ from . import config
 from .imutil import ensure_raster
 from .logs import timed
 
-log = logging.getLogger("crux.llm")
+log = logging.getLogger("ica.llm")
 
 _client = None
 

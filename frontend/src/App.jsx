@@ -25,7 +25,7 @@ export default function App({ children }) {
       >
         <div style={{ display: "flex", gap: 14, alignItems: "baseline" }}>
           <Link to="/" style={{ fontWeight: 800, fontSize: 18, color: "#0b1a3a", textDecoration: "none" }}>
-            Crux — Agentic Image Editor
+            Image Content Agent
           </Link>
           {brandId && (
             <span style={{ fontSize: 13 }}>

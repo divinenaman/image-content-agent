@@ -14,7 +14,7 @@ import re
 from .. import llm
 from ..models import Grammar
 
-log = logging.getLogger("crux.plan")
+log = logging.getLogger("ica.plan")
 
 CRITERIA = ("originality", "brand_fit", "request_fit", "paintability", "visual_craft")
 CRITIC_TEMPERATURE = 0.2

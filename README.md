@@ -1,4 +1,4 @@
-# Crux — Agentic Image Editor
+# Image Content Agent
 
 Turns a *brand kit + a brief* (and, optionally, style references) into reviewed ad variants and an
 **editable layered canvas**, with a **layout-first** pipeline: the reasoning model places
@@ -37,7 +37,7 @@ Headspace's own posts, used only as style input.
 # 1. backend  (Python 3.11+, keys in backend/.env — see docs/SETUP.md)
 cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 echo "LITELLM_KEY=...  CF_ACCOUNT_ID=...  CF_KEY=..." > .env
-nohup .venv/bin/python ../workspace/serve.py > /tmp/crux-server.log 2>&1 &
+nohup .venv/bin/python ../workspace/serve.py > /tmp/ica-server.log 2>&1 &
 
 # 2. frontend (Node 20+)
 cd frontend && npm install && npm run dev

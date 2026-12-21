@@ -1,7 +1,7 @@
 """Turn reference screenshots (mood boards of finished ads and infographics)
 into design recipes the creative director can draw on.
 
-    .venv/bin/python scripts/extract_recipes.py ~/Desktop/crux
+    .venv/bin/python scripts/extract_recipes.py ~/Desktop/refs
 
 Each screenshot is cut into its columns; a vision model describes the craft of
 every complete design it sees (the visual idea, layout, type, colour, what the
@@ -83,4 +83,4 @@ def main(folder: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "~/Desktop/crux")
+    main(sys.argv[1] if len(sys.argv) > 1 else "~/Desktop/refs")

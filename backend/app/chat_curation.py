@@ -18,7 +18,7 @@ from .brief import curate as curate_mod
 from .brief import gaps as gaps_mod
 from .brief import style_cards
 
-log = logging.getLogger("crux.chat")
+log = logging.getLogger("ica.chat")
 
 AWAITING_UPLOAD = "waiting for your upload"
 

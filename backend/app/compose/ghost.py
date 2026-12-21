@@ -21,7 +21,7 @@ from PIL import Image, ImageFilter
 
 from ..models import Brief
 
-log = logging.getLogger("crux.ghost")
+log = logging.getLogger("ica.ghost")
 
 SHIFT_PX = 6  # painted lettering this far off its planned place still counts
 SHIFT_STEP = 2

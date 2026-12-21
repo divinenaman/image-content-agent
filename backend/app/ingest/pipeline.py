@@ -12,7 +12,7 @@ from . import classify, fonts, grid, groups, quality, roles
 from .grammar import describe_art_style, extract_grammar_pages
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
-_log = logging.getLogger("crux.ingest")
+_log = logging.getLogger("ica.ingest")
 
 
 def _sid(*parts: str) -> str:

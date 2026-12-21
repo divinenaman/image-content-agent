@@ -22,7 +22,7 @@ from . import style_cards
 from .contact import reference_sheet
 from .fastplan import _is_element, rank_elements
 
-log = logging.getLogger("crux.plan")
+log = logging.getLogger("ica.plan")
 
 MAX_INDEX = 400
 MAX_ELEMENTS = 16

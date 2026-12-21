@@ -22,7 +22,7 @@ from ..layout import typeset
 from ..layout.canvas import DEFAULT_TEXT_COLOR, asset_paste_box, canvas_size
 from ..models import Brief, Layer, Manifest, Placement
 
-log = logging.getLogger("crux.manifest")
+log = logging.getLogger("ica.manifest")
 
 Z_ORDER = {"shape": 0, "image": 1, "text": 2}
 

@@ -11,7 +11,7 @@ import logging
 
 from .. import llm
 
-log = logging.getLogger("crux.plan")
+log = logging.getLogger("ica.plan")
 
 FORMATS = ("ad", "social", "infographic")
 BASE_FIELDS = ("name", "device", "layout", "typography", "colour", "picture", "why")

@@ -15,7 +15,7 @@ from .. import llm, store
 from ..models import Asset
 from .references import clamp_reference
 
-log = logging.getLogger("crux.plan")
+log = logging.getLogger("ica.plan")
 
 INGEST_LIMIT = 24  # cards made per ingest; the rest are backfilled when needed
 BACKFILL_LIMIT = 8  # cards made per curation call

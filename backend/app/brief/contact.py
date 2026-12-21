@@ -7,7 +7,7 @@ from .. import config, store
 from ..imutil import ensure_raster
 from ..models import Brief
 
-log = logging.getLogger("crux.plan")
+log = logging.getLogger("ica.plan")
 
 
 def _backdrop(im: "Image.Image") -> tuple:

@@ -13,7 +13,7 @@ from . import edits, jobguard, store
 from .layout.refine import refine_manifest
 from .models import EditDraft, Job, Variant
 
-log = logging.getLogger("crux.autofix")
+log = logging.getLogger("ica.autofix")
 
 LABEL = "Auto-fix placement (1 pass)"
 REFUSED = "refine: refused "

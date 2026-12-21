@@ -44,7 +44,7 @@ FALLBACK_MODELS = ("@cf/black-forest-labs/flux-2-klein-4b",)
 _rested: dict[tuple[str, str], str] = {}  # (account, model) -> UTC day it ran out
 _counter = itertools.count()
 _counter_lock = threading.Lock()
-log = logging.getLogger("crux.cf_image")
+log = logging.getLogger("ica.cf_image")
 
 
 class QuotaExhausted(RuntimeError):

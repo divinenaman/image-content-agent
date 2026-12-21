@@ -12,7 +12,7 @@ from .. import store
 from ..models import Asset
 from .fastplan import _tokens
 
-log = logging.getLogger("crux.plan")
+log = logging.getLogger("ica.plan")
 
 FOUND, PAINT, ASK = "found", "paint", "ask"
 

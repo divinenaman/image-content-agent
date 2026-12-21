@@ -15,7 +15,7 @@ from pathlib import Path
 from . import store
 from .models import EditDraft, Job
 
-log = logging.getLogger("crux.jobs")
+log = logging.getLogger("ica.jobs")
 
 EDITABLE = ("done",)
 RUNNABLE = ("done", "failed", "planned")

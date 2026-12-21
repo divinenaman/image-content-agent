@@ -37,7 +37,7 @@ from pathlib import Path
 from . import chat_tools, config, store
 from .fsutil import atomic_write_text
 
-log = logging.getLogger("crux.chat")
+log = logging.getLogger("ica.chat")
 
 _locks: dict[str, threading.Lock] = {}
 POLL_S = 2.0

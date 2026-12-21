@@ -10,7 +10,7 @@ from . import config
 from .fsutil import atomic_write_text
 from .models import Asset, Brand, Grammar, Job
 
-log = logging.getLogger("crux.store")
+log = logging.getLogger("ica.store")
 
 _lock = threading.RLock()
 _migrated = False

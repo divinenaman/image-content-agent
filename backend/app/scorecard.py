@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import llm
 
-log = logging.getLogger("crux.scorecard")
+log = logging.getLogger("ica.scorecard")
 
 DIMENSIONS = ("idea", "typography", "composition", "imagery", "brand", "overall")
 
