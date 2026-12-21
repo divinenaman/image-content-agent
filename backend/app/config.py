@@ -11,10 +11,7 @@ load_dotenv(ROOT / "backend" / ".env")
 WORKSPACE = Path(os.getenv("WORKSPACE_DIR", ROOT / "workspace"))
 BRANDS_DIR = WORKSPACE / "brands"
 ASSETS_DIR = WORKSPACE / "assets"
-LEGACY_JOBS_DIR = WORKSPACE / "jobs"
 OUT_DIR = WORKSPACE / "out"
-GRAMMAR_PATH = WORKSPACE / "grammar" / "grammar.json"
-CATALOG_PATH = WORKSPACE / "catalog.json"
 
 for d in (BRANDS_DIR, ASSETS_DIR):
     d.mkdir(parents=True, exist_ok=True)
@@ -72,8 +69,9 @@ INGEST_WAIT_S = float(os.getenv("ICA_INGEST_WAIT_S", "1800"))
 
 
 def ingest_roots() -> list[Path]:
-    """Folders an ingest may read from (anything else is refused)."""
-    return [ROOT / "Brand Kit", WORKSPACE / "uploads", WORKSPACE]
+    """Folders an ingest may read from (anything else is refused): the workspace,
+    which holds uploads/ and assets/."""
+    return [WORKSPACE]
 
 
 OPENAI_IMAGE_KEY = os.getenv("OPENAI_IMAGE_KEY", "")

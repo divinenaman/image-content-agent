@@ -174,7 +174,7 @@ def get_brand(brand_id: str):
 @app.post("/api/brands/{brand_id}/ingest")
 def ingest(brand_id: str, req: IngestReq):
     brand = store.get_brand(brand_id) or store.create_brand(brand_id)
-    root = req.root or brand.source_root or str(config.ROOT / "Brand Kit")
+    root = req.root or brand.source_root or str(config.ASSETS_DIR)
     try:
         resolved = ingest_runner.check_root(root)
         ingest_runner.start(brand_id, str(resolved))

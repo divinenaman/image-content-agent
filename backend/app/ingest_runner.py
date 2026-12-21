@@ -38,7 +38,7 @@ def check_root(root: str) -> Path:
     p = Path(root).expanduser().resolve()
     allowed = [r.resolve() for r in config.ingest_roots()]
     if not any(p == r or p.is_relative_to(r) for r in allowed):
-        raise BadRoot("root must be inside the brand kit, the uploads folder or the workspace")
+        raise BadRoot("root must be inside the workspace folder")
     if not p.is_dir():
         raise BadRoot("root is not a folder")
     n = 0

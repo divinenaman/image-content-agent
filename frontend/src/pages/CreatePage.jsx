@@ -17,7 +17,7 @@ export default function CreatePage() {
   const nav = useNavigate();
   const [folders, setFolders] = useState([]);
   const [folder, setFolder] = useState("");
-  const [text, setText] = useState("Get a Xero Coach. Get ahead. — quirky coaching ad for small business owners");
+  const [text, setText] = useState("Weekend sale: 20% off everything — bright, playful flyer for returning customers");
   const [ratio, setRatio] = useState("1:1");
   const [variants, setVariants] = useState(3);
   const [busy, setBusy] = useState(false);

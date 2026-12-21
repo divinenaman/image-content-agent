@@ -219,7 +219,7 @@ as spots. Which reference (if any) a model gets is set per image backend by
 1. **Classify** (`ingest/groups.py`) — every asset is `element` (placeable: logo,
    charm, icon, shape, UI card) or `reference` (full image/scene → inspiration +
    palette examples, never placed). Colourway variants of one element share a
-   `colorway_group` ("Xero Logo - White/Navy/Light Blue" → `logo_xero`).
+   `colorway_group` ("Acme Logo - White/Navy/Light Blue" → `logo_acme`).
 2. **Plan** (`brief/fastplan.py` + `brief/placements.py`) — placements with exact
    copy + font colours + element ids (colourway-coordinated) + shapes + `bg_fields`
    (per-region colour control for the fill prompt). `sanitize_placements` drops

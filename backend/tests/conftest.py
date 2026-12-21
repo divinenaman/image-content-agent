@@ -19,8 +19,6 @@ def _isolated_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "WORKSPACE", ws)
     monkeypatch.setattr(config, "BRANDS_DIR", ws / "brands")
     monkeypatch.setattr(config, "ASSETS_DIR", ws / "assets")
-    monkeypatch.setattr(config, "CATALOG_PATH", ws / "catalog.json")
-    monkeypatch.setattr(config, "GRAMMAR_PATH", ws / "grammar" / "grammar.json")
     monkeypatch.setattr(store, "_migrated", True)  # never migrate during tests
     yield
 

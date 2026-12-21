@@ -1,6 +1,5 @@
 import json
 import logging
-import shutil
 import threading
 import time
 from pathlib import Path
@@ -42,28 +41,12 @@ def resolve_workspace_path(path: str) -> str:
 
 
 def ensure_migrated():
+    """Once per process: bring existing catalogs up to the current classification."""
     global _migrated
     with _lock:
         if _migrated:
             return
         _migrated = True
-        target = config.ensure_brand_dir("xero")
-        if (target / "catalog.json").exists():
-            _migrate_classification()
-            return
-        if config.CATALOG_PATH.exists():
-            shutil.copy(config.CATALOG_PATH, target / "catalog.json")
-        if config.GRAMMAR_PATH.exists():
-            shutil.copy(config.GRAMMAR_PATH, target / "grammar" / "grammar.json")
-        if config.LEGACY_JOBS_DIR.exists():
-            for p in config.LEGACY_JOBS_DIR.iterdir():
-                dest = config.brand_jobs_dir("xero") / p.name
-                if not dest.exists():
-                    if p.is_dir():
-                        shutil.copytree(p, dest)
-                    else:
-                        shutil.copy(p, dest)
-        save_brand(Brand(id="xero", name="Xero", created=time.time(), source_root=str(config.ROOT / "Brand Kit")))
         _migrate_classification()
 
 

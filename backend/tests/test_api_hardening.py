@@ -187,3 +187,17 @@ def test_the_api_works_with_no_brands_folder_at_all(client):
     with TestClient(main.app) as c:  # startup recreates it
         assert config.BRANDS_DIR.is_dir()
         assert c.post("/api/brands", json={"id": "fresh"}).status_code == 200
+
+
+def test_ingest_without_a_root_reads_the_workspace_assets_folder(client):
+    config.ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    r = client.post("/api/brands/duo/ingest", json={})
+    assert r.status_code == 200
+    assert r.json()["root"] == str(config.ASSETS_DIR.resolve())
+
+
+def test_ingest_refuses_a_brand_kit_folder_beside_the_repo(client, monkeypatch):
+    monkeypatch.setattr(config, "ROOT", config.WORKSPACE.parent)
+    kit = config.ROOT / "Brand Kit"
+    kit.mkdir()
+    assert client.post("/api/brands/duo/ingest", json={"root": str(kit)}).status_code == 400

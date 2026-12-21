@@ -13,7 +13,7 @@ FONT_SYSTEM = """You identify brand typography from brand-guideline pages.
 Reply ONLY JSON:
 {"headline_font": str, "body_font": str, "weights": [str], "notes": str, "confidence": 0..1}
 Rules:
-- headline_font / body_font = the exact family name shown on the page (e.g. "Xero Sans", "Figtree").
+- headline_font / body_font = the exact family name shown on the page (e.g. "Acme Sans", "Figtree").
 - Empty strings if the page shows no typography info.
 - notes = one short line on weights/usage (e.g. "Bold for headlines, Regular for body")."""
 

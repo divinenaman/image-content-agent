@@ -119,7 +119,7 @@ def _name_tokens(name: str) -> list[str]:
 def colorway_of(asset: Asset) -> tuple[str, str]:
     """(colorway, colorway_group) for an element.
 
-    colorway from the name token ("Xero logo white" → white) or, failing that,
+    colorway from the name token ("Acme logo white" → white) or, failing that,
     the dominant colour's family ("#000856" → navy). group = the element's name
     with colour tokens stripped — colourway variants collapse onto one key.
     """

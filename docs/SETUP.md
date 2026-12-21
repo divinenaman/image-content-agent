@@ -64,16 +64,17 @@ Production build (optional): `npm run build && npm run preview`.
 
 ## 4. Brand data
 
-Brand kit images are **not shipped** in the repo (licensed artwork). Drop any kit on disk and ingest it, or upload files in the UI:
+Brand kit images are **not shipped** in the repo. Upload files in the UI, or copy a kit
+folder anywhere under `workspace/` and ingest it (ingest refuses folders outside `workspace/`):
 
 ```bash
-# point ingest at your kit folder (pngs/svgs, any folder depth = asset classes)
+# from the repo root; pngs/svgs, any folder depth = asset classes
 curl -X POST http://127.0.0.1:8000/api/brands/acme/ingest \
-  -H 'content-type: application/json' -d '{"root": "/path/to/Brand Kit"}'
-# or click "Re-ingest / index assets" in the UI sidebar (root defaults to workspace/assets)
+  -H 'content-type: application/json' -d "{\"root\": \"$PWD/workspace/assets/acme\"}"
+# with no root, ingest reads workspace/assets
 ```
 
-Copy kit images into `workspace/assets/` first if you want the default root. Ingestion builds
+Ingestion builds
 `workspace/brands/{id}/catalog.json` (indexed: quality/colour/use-case/mismatch/rules),
 `grammar/grammar.json` (colours, typography, recipes, lexicon, techniques) and identifies fonts.
 
