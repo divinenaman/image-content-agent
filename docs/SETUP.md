@@ -12,13 +12,9 @@ CF_ACCOUNT_ID=<cloudflare account>  # pixel work: flux-1-schnell generate + sd1.
 CF_KEY=<cloudflare api token>
 ```
 
-Optional overrides (defaults work for the hackathon endpoints):
+Optional overrides:
 
 ```bash
-DEEPSEEK_PRO_BASE=https://crux-hackathon-swe.openai.azure.com/openai/v1/
-DEEPSEEK_FLASH_BASE=https://crux-hackathon-eus2.openai.azure.com/openai/v1/
-DEEPSEEK_PRO_MODEL=DeepSeek-V4-Pro
-DEEPSEEK_FLASH_MODEL=DeepSeek-V4.1-Flash
 IMAGE_MODEL=gpt-image-2
 WORKSPACE_DIR=./workspace
 ```
@@ -68,11 +64,11 @@ Production build (optional): `npm run build && npm run preview`.
 
 ## 4. Brand data
 
-Brand kit images are **not shipped** in the repo (licensed artwork). Drop any kit on disk and ingest it — the Xero kit works out of the box:
+Brand kit images are **not shipped** in the repo (licensed artwork). Drop any kit on disk and ingest it, or upload files in the UI:
 
 ```bash
 # point ingest at your kit folder (pngs/svgs, any folder depth = asset classes)
-curl -X POST http://127.0.0.1:8000/api/brands/xero/ingest \
+curl -X POST http://127.0.0.1:8000/api/brands/acme/ingest \
   -H 'content-type: application/json' -d '{"root": "/path/to/Brand Kit"}'
 # or click "Re-ingest / index assets" in the UI sidebar (root defaults to workspace/assets)
 ```
@@ -95,6 +91,5 @@ Any brand works: `POST /api/brands {id, name}` then `POST /api/brands/{id}/inges
 |---------|-----|
 | `import app` fails when starting manually | run `workspace/serve.py` (sets `sys.path`), or `cd backend` first |
 | Image 422 from OpenAI | an asset is SVG — `imutil.ensure_raster` handles it; make sure cairosvg installed |
-| Vision call 400 on DeepSeek-Pro | Pro is text-only — vision must go through Flash |
 | Port 8000 busy | `lsof -ti:8000 \| xargs kill` or edit `workspace/serve.py` |
 | Fonts fallback to Figtree | expected — brand fonts resolve from `workspace/fonts/` + system fonts |

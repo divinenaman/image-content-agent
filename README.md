@@ -1,14 +1,13 @@
 # Crux — Agentic Image Editor
 
-**GetCrux hackathon entry** — turns a *brand kit + use case* into judged ad variants and an
+Turns a *brand kit + a brief* (and, optionally, style references) into reviewed ad variants and an
 **editable layered canvas**, with a **layout-first** pipeline: the reasoning model places
 real text/elements/shapes on a blank canvas (positioned → judged → perfected), the image
 model only paints the background in the blank space (colour-controlled), and the two are
 composited in code — **background separable from every element on top**.
 
-Judging priority (per brief): **output quality > code understanding / system design > speed & features > UI/UX > presentation.**
-The architecture below is built around that order — a strict layout judge and
-deterministic colour-contract code first, features second.
+Design priority: **output quality first** — a strict layout review and
+deterministic colour-contract code come before features.
 
 ### Example: reference mode (Headspace)
 
@@ -47,17 +46,17 @@ cd frontend && npm install && npm run dev
 ```
 
 Full setup, API keys, and troubleshooting: **[docs/SETUP.md](docs/SETUP.md)**.
-Judge walkthrough (10 min script): **[docs/USAGE.md](docs/USAGE.md)**.
+Product walkthrough: **[docs/USAGE.md](docs/USAGE.md)**.
 Architecture & design decisions: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 Technical workflow overview: **[docs/WORKFLOW.md](docs/WORKFLOW.md)**.
-Hackathon challenge brief: **[PDF](docs/getcrux-ai-hackathon-challenge-brief.pdf)** · [UI screenshot](docs/ui.png).
+UI screenshot: [docs/ui.png](docs/ui.png).
 Earlier pipeline test report: **[docs/TESTING.md](docs/TESTING.md)** (pre layout-first).
 
 ---
 
 ## What it does
 
-1. **Ingest** a brand kit (Xero: 90 assets, 6 asset classes) → indexed catalog with
+1. **Ingest** a brand kit (any folder depth = asset classes) → indexed catalog with
    quality / colour / use-case / mismatch / brand-rule metadata + extracted grammar
    (colours, typography, recipes, lexicon, techniques) + font identification — and
    **layout-first classification**: every asset is an `element` (placeable: logos,
@@ -150,7 +149,6 @@ frontend/src/          React + Konva canvas (pages, components)
 workspace/             runtime data (brand kits under assets/ — not shipped; jobs under brands/)
   serve.py             backend entrypoint (cwd-safe)
 docs/                  SETUP · USAGE · ARCHITECTURE
-DEMO.md                live demo script
 ```
 
 Import convention (backend): root modules use single-dot imports (`from .models`);
@@ -158,7 +156,7 @@ subpackages use double-dot (`from ..models`).
 
 ---
 
-## API (for scripting the judge flow)
+## API (for scripting)
 
 ```
 GET/POST  /api/brands

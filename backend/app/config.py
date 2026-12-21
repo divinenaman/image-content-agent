@@ -76,12 +76,6 @@ def ingest_roots() -> list[Path]:
     return [ROOT / "Brand Kit", WORKSPACE / "uploads", WORKSPACE]
 
 
-DEEPSEEK_PRO_KEY = os.getenv("DEEPSEEK_PRO_KEY", "")
-DEEPSEEK_FLASH_KEY = os.getenv("DEEPSEEK_FLASH_KEY", "")
-DEEPSEEK_PRO_BASE = os.getenv("DEEPSEEK_PRO_BASE", "https://crux-hackathon-swe.openai.azure.com/openai/v1/")
-DEEPSEEK_FLASH_BASE = os.getenv("DEEPSEEK_FLASH_BASE", "https://crux-hackathon-eus2.openai.azure.com/openai/v1/")
-DEEPSEEK_PRO_MODEL = os.getenv("DEEPSEEK_PRO_MODEL", "DeepSeek-V4-Pro")
-DEEPSEEK_FLASH_MODEL = os.getenv("DEEPSEEK_FLASH_MODEL", "DeepSeek-V4.1-Flash")
 OPENAI_IMAGE_KEY = os.getenv("OPENAI_IMAGE_KEY", "")
 
 # LiteLLM gateway (single endpoint for text/vision + image gen)

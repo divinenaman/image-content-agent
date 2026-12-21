@@ -85,8 +85,8 @@ def health():
     return {
         "ok": True,
         "brands": [b.id for b in brands],
-        "agent_thinking": "deepseek-pro",
-        "agent_vision": "deepseek-flash",
+        "text_backend": config.resolve_text_backend(),
+        "image_backend": config.IMAGE_BACKEND,
         "image_model": image_model,
     }
 
