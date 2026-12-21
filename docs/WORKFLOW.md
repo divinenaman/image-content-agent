@@ -387,24 +387,27 @@ reinterpret visible reference pixels, the final compositor draws the real text
 and assets again. That preserves the exact foreground but **does not guarantee**
 that the model never echoes it in the background.
 
-The clean examples below use Seedream 5.0 Lite **text-to-image** backgrounds,
-then composite the planned foreground. This avoids exposing visible copy to the
-image model for these demonstration images. It is intentionally distinct from
-the configured **Edit** default used for new jobs.
+## Example stages (reference mode, Headspace)
 
-## Example stages
+Independently created illustrative concepts, not official Headspace campaigns.
+The kit is the public-domain Headspace logo (Wikimedia Commons) in a dark and a
+white colourway, the palette and type. Each run adds one style reference in chat
+("Use as style reference"): screenshots of Headspace's own posts and website.
+The agent learns their design language (composition, shapes, colour, mood),
+never their words or artwork. Gemini planned, Cloudflare FLUX.2 klein painted.
+A is layout-first; in B the review found lettering in the first painting and
+repainted it background-first. Flat illustration suits FLUX.2 klein; brands
+whose hero is a physical product (bottles, cans, labels) need a model that
+holds the product consistent. The page uses curated static exports; it needs no
+job records at runtime.
 
-These are independently created illustrative concepts, not official NASA or
-Xero campaigns. The page uses curated static exports; it does not need job
-records, a database, or brand catalogs at runtime.
-
-| Example | Brand input | Transparent plan | Generated background | Final composite |
+| Run | Style reference | Layout (transparent) | Painted background | Final composite |
 |---|---|---|---|---|
-| **NASA / Artemis** | ![NASA Skylab brand reference](../frontend/public/workflow/examples/nasa-kit.jpg) | ![NASA transparent layout proof](../frontend/public/workflow/examples/nasa-layout.png) | ![NASA generated background](../frontend/public/workflow/examples/nasa-background.jpg) | ![NASA final composite](../frontend/public/workflow/examples/nasa-final.jpg) |
-| **Xero / small business** | ![Xero mark](../frontend/public/workflow/examples/xero-kit.jpg) | ![Xero transparent layout proof](../frontend/public/workflow/examples/xero-layout.png) | ![Xero generated background](../frontend/public/workflow/examples/xero-background.jpg) | ![Xero final composite](../frontend/public/workflow/examples/xero-final.jpg) |
+| **A · "Wind down tonight"** | ![posts reference](../frontend/public/workflow/examples/headspace-a-reference.jpg) | ![layout](../frontend/public/workflow/examples/headspace-a-layout.png) | ![background](../frontend/public/workflow/examples/headspace-a-background.jpg) | ![final](../frontend/public/workflow/examples/headspace-a-final.jpg) |
+| **B · "Breathe into stress"** | ![website reference](../frontend/public/workflow/examples/headspace-b-reference.jpg) | ![layout](../frontend/public/workflow/examples/headspace-b-layout.png) | ![background](../frontend/public/workflow/examples/headspace-b-background.jpg) | ![final](../frontend/public/workflow/examples/headspace-b-final.jpg) |
 
-Transparent proof images are PNGs. The website places them on a CSS checkerboard
-so it is clear that black is not the canvas background; it is transparent space.
+Transparent layout images are PNGs. The website places them on a dark
+checkerboard so light copy on transparent space stays visible.
 
 ## What can be produced and edited
 

@@ -88,3 +88,20 @@ def test_a_one_sentence_scene_keeps_its_subject_when_a_zone_clause_goes():
     out = fill.clean_scene_text(text, [], drop_zones=True)
     assert "porcelain cup of espresso" in out and "fairy lights" in out
     assert "typography" not in out and "lower third" not in out
+
+
+def test_the_brand_name_goes_but_the_scene_it_describes_stays():
+    """'Coca-Cola' in the logo's file name made every clause naming the brand
+    go: 'two friends sharing a chilled Coca-Cola bottle' left only the light."""
+    scene = ("A painterly illustration of two friends sharing a chilled Coca-Cola bottle "
+             "in a sunlit meadow, golden hour light. The bottom 30% is a solid Coca-Cola red band.")
+    out = fill.scrub_story(scene, {"coca", "cola", "logo", "wordmark"}, brand="Coca-Cola")
+    assert "two friends sharing a chilled bottle" in out
+    assert "solid red band" in out
+    assert "coca" not in out.lower()
+
+
+def test_a_placed_asset_still_takes_its_clause_with_it():
+    scene = "Kids cheer on a hill, a glow where the streak flame sits, warm dusk light."
+    out = fill.scrub_story(scene, {"streak", "flame", "duolingo"}, brand="Duolingo")
+    assert "flame" not in out and "Kids cheer on a hill" in out and "warm dusk light" in out

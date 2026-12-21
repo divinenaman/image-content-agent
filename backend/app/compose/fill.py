@@ -139,12 +139,30 @@ def asset_words(brief: Brief, brand_id: str = "") -> set[str]:
     return (words - _COMMON_WORDS) | ({"logo", "wordmark"} if any("logo" in p.role for p in brief.placements or []) else set())
 
 
-def scrub_story(story: str, words: set[str]) -> str:
-    """Drop every clause of the scene text that mentions a placed asset: the
-    painter paints what the prompt names ("a glow where the streak flame sits"
-    became a second, painted flame)."""
+def strip_brand(story: str, brand: str) -> str:
+    """Take the brand's name out of the scene, keeping what it describes:
+    "a chilled Coca-Cola bottle" is a bottle to paint, not a logo."""
     import re
 
+    tokens = re.findall(r"[A-Za-z0-9]+", brand or "")
+    if not tokens:
+        return story
+    name = r"[\s-]*".join(map(re.escape, tokens))
+    story = re.sub(rf"\b{name}(?:['\u2019]s)?\b\s*", "", story, flags=re.I)
+    return re.sub(r"\s{2,}", " ", story).strip()
+
+
+def scrub_story(story: str, words: set[str], brand: str = "") -> str:
+    """Drop every clause of the scene text that mentions a placed asset: the
+    painter paints what the prompt names ("a glow where the streak flame sits"
+    became a second, painted flame). The brand's own name is only taken out
+    (strip_brand): the logo's file name carries it, and its clause is often the
+    scene's subject."""
+    import re
+
+    if brand:
+        story = strip_brand(story, brand)
+        words = words - {t.lower() for t in re.findall(r"[A-Za-z0-9]+", brand)}
     if not words:
         return story
     alts = "|".join(sorted(map(re.escape, words), key=len, reverse=True))
@@ -228,12 +246,21 @@ def clean_scene_text(text: str, palette: list | None = None, drop_zones: bool = 
     return re.sub(r"\s{2,}", " ", out).strip()
 
 
+def _brand_name(brand_id: str) -> str:
+    """The brand's display name, for strip_brand ("" when unknown)."""
+    from .. import store
+
+    b = store.get_brand(brand_id) if brand_id else None
+    return b.name if b else ""
+
+
 def _scene_lines(brief: Brief, grammar=None, brand_id: str = "", drop_zones: bool = False) -> list[str]:
     """The planner's scene, cleaned (clean_scene_text). `drop_zones` for
     layout-first prompts, whose copy zones come from the fitted layout."""
     palette = list(getattr(grammar, "palette", None) or []) if grammar else []
     if brief.bg_prompt:  # the planner wrote the painting's prompt itself
-        lines = [clean_scene_text(scrub_story(brief.bg_prompt, asset_words(brief, brand_id)), palette, drop_zones)]
+        lines = [clean_scene_text(scrub_story(brief.bg_prompt, asset_words(brief, brand_id), _brand_name(brand_id)),
+                                   palette, drop_zones)]
         if brief.palette:
             lines.append(f"Main colours: {', '.join(brief.palette)}.")
         return lines
@@ -241,7 +268,8 @@ def _scene_lines(brief: Brief, grammar=None, brand_id: str = "", drop_zones: boo
     style = getattr(grammar, "art_style", "") if grammar else ""
     if style:
         lines.append(f"Art style: {style}.")
-    story = clean_scene_text(scrub_story(brief.bg_story or "", asset_words(brief, brand_id)), palette, drop_zones)
+    story = clean_scene_text(scrub_story(brief.bg_story or "", asset_words(brief, brand_id), _brand_name(brand_id)),
+                             palette, drop_zones)
     if story:
         lines.append(f"Scene: {story}")
     return lines

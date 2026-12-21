@@ -67,7 +67,14 @@ input, textarea, select { font-family: inherit; }
   white-space: nowrap;
 }
 .workflow-stage-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+.workflow-stage-grid .workflow-stage-image { aspect-ratio: 4 / 5; }
 .workflow-stage { min-width: 0; margin: 0; }
+.workflow-reference { margin: 0 0 12px; display: grid; grid-template-columns: minmax(0, 3fr) minmax(160px, 1fr); gap: 12px; align-items: center; }
+.workflow-reference img { width: 100%; max-height: 300px; object-fit: contain; object-position: left center; border-radius: 8px; display: block; }
+.workflow-reference figcaption { display: grid; gap: 4px; }
+.workflow-reference figcaption b { font-size: 12px; }
+.workflow-reference figcaption span { color: #58657c; font-size: 11px; line-height: 1.45; }
+.workflow-prompt { font-style: italic; }
 .workflow-stage-image {
   display: grid;
   place-items: center;
@@ -86,6 +93,14 @@ input, textarea, select { font-family: inherit; }
     linear-gradient(-45deg, transparent 75%, #dfe4ec 75%);
   background-size: 20px 20px;
   background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+.workflow-stage-image.checkerboard.dark {
+  background-color: #3a3f48;
+  background-image:
+    linear-gradient(45deg, #2b2f36 25%, transparent 25%),
+    linear-gradient(-45deg, #2b2f36 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2b2f36 75%),
+    linear-gradient(-45deg, transparent 75%, #2b2f36 75%);
 }
 .workflow-stage-image img { width: 100%; height: 100%; object-fit: contain; }
 .workflow-stage figcaption { display: grid; gap: 4px; padding: 8px 2px 2px; }
@@ -140,6 +155,7 @@ input, textarea, select { font-family: inherit; }
   .workflow-pipeline { align-items: stretch; flex-direction: column; }
   .workflow-arrow { align-self: center; transform: rotate(90deg); line-height: 18px; }
   .workflow-stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workflow-reference { grid-template-columns: 1fr; }
   .workflow-section-heading, .workflow-example-heading { align-items: flex-start; flex-direction: column; }
   .workflow-layer-strip { align-items: flex-start; flex-direction: column; }
   .workflow-layer-tags { justify-content: flex-start; }

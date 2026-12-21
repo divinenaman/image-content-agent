@@ -10,6 +10,26 @@ Judging priority (per brief): **output quality > code understanding / system des
 The architecture below is built around that order — a strict layout judge and
 deterministic colour-contract code first, features second.
 
+### Example: reference mode (Headspace)
+
+Brand kit (the Headspace logo in two colourways, palette, type) plus one style
+reference dropped in chat ("Use as style reference"): screenshots of Headspace's
+own posts and website. The agent learns the reference's design language (flat
+rounded shapes, colour fields, calm characters, space), not its words or artwork,
+and the brand stays exact: the real logo and live text are placed by code. Gemini
+planned, Cloudflare FLUX.2 klein painted.
+
+| Brief | Style reference | Layout | Painted background | Final, layered |
+|---|---|---|---|---|
+| **A** "Wind down tonight" | <img src="frontend/public/workflow/examples/headspace-a-reference.jpg" width="200"> | <img src="frontend/public/workflow/examples/headspace-a-layout.png" width="150"> | <img src="frontend/public/workflow/examples/headspace-a-background.jpg" width="150"> | <img src="frontend/public/workflow/examples/headspace-a-final.jpg" width="150"> |
+| **B** "Breathe into stress" | <img src="frontend/public/workflow/examples/headspace-b-reference.jpg" width="200"> | <img src="frontend/public/workflow/examples/headspace-b-layout.png" width="150"> | <img src="frontend/public/workflow/examples/headspace-b-background.jpg" width="150"> | <img src="frontend/public/workflow/examples/headspace-b-final.jpg" width="150"> |
+
+In B the review found garbled lettering in the first painting and repainted it
+background-first. The full walkthrough is on the `/workflow` page. Illustrative,
+independently made examples, not official campaigns; the logo is the public-domain
+Headspace logo from Wikimedia Commons, and the references are screenshots of
+Headspace's own posts, used only as style input.
+
 ---
 
 ## Quick start (3 commands)
