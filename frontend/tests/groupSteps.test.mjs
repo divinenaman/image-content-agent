@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupSteps } from "./groupSteps.js";
+import { groupSteps } from "../src/lib/groupSteps.js";
 
 test("variant cards of one job fold into a run with its concepts", () => {
   const out = groupSteps([

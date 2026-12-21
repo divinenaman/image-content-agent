@@ -1,6 +1,6 @@
 // node frontend/src/lib/layers.test.mjs
 import assert from "node:assert/strict";
-import { linkedLayers } from "./layers.js";
+import { linkedLayers } from "../src/lib/layers.js";
 
 const layers = [
   { type: "raster", role: "background", bbox: [0, 0, 1024, 1024] },

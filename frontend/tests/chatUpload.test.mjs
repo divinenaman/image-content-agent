@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildChatUploadForm, uploadSummary } from "./chatUpload.js";
+import { buildChatUploadForm, uploadSummary } from "../src/lib/chatUpload.js";
 
 const file = (name) => new Blob(["x"], { type: "image/png" });
 

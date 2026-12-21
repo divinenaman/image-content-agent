@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { outlineSpec, dilationOffsets } from "./outline.js";
+import { outlineSpec, dilationOffsets } from "../src/lib/outline.js";
 
 test("a valid outline is normalised and capped like the backend", () => {
   assert.deepEqual(outlineSpec({ color: "ffffff", width: 40 }), { color: "#ffffff", width: 16 });

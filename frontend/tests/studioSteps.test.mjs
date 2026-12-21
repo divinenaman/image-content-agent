@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { studioSteps, studioReference } from "./studioSteps.js";
+import { studioSteps, studioReference } from "../src/lib/studioSteps.js";
 
 const dir = "/ws/brands/b/jobs/j";
 const layoutFirst = {

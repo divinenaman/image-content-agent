@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assetResults, gapBadge, hasCuration, pinnedIds, shortlistOf } from "./curation.js";
+import { assetResults, gapBadge, hasCuration, pinnedIds, shortlistOf } from "../src/lib/curation.js";
 
 test("gap badges name each resolution", () => {
   assert.equal(gapBadge("found").label, "found in library");

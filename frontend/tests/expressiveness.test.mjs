@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { expressivenessLine } from "./expressiveness.js";
+import { expressivenessLine } from "../src/lib/expressiveness.js";
 
 test("the director's level and reason in one short line", () => {
   assert.equal(expressivenessLine({ level: 4, why: "launch pushes a calm brand up" }),

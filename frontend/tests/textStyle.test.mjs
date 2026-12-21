@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { editedStyle, fontFamily, fontStem } from "./textStyle.js";
+import { editedStyle, fontFamily, fontStem } from "../src/lib/textStyle.js";
 
 const style = {
   lines: ["OLD"],

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answerToSend, isOpen, questionOptions } from "./question.js";
+import { answerToSend, isOpen, questionOptions } from "../src/lib/question.js";
 
 test("open until answered", () => {
   assert.equal(isOpen({ status: "open" }), true);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { awaitingReply } from "./chatThinking.js";
+import { awaitingReply } from "../src/lib/chatThinking.js";
 
 test("a user question waits for the reply", () => {
   assert.equal(awaitingReply([{ role: "user", text: "make an ad" }]), true);

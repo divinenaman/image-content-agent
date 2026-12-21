@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chatSignature } from "./chatPoll.js";
+import { chatSignature } from "../src/lib/chatPoll.js";
 
 const base = { total: 1, context: {}, messages: [{ id: "m1", draft: "v1", status: "ready", images: [], wait: "" }] };
 const patched = (patch) => ({ ...base, messages: [{ ...base.messages[0], ...patch }] });

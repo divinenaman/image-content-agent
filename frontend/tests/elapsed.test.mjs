@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clock, sinceSeconds } from "./elapsed.js";
+import { clock, sinceSeconds } from "../src/lib/elapsed.js";
 
 test("the clock reads minutes and seconds", () => {
   assert.equal(clock(0), "0:00");

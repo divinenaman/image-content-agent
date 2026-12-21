@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classCounts, classOf, filterByClass, isUserLocked, otherClass, styleCardLines, styleCardSummary } from "./assetClass.js";
+import { classCounts, classOf, filterByClass, isUserLocked, otherClass, styleCardLines, styleCardSummary } from "../src/lib/assetClass.js";
 
 const assets = [
   { id: "a", cls: "element" },
