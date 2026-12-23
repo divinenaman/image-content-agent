@@ -180,6 +180,7 @@ class Brief(BaseModel):
     insight: str = ""  # the human truth the design plays on
     trend: str = ""  # the current visual trend it commits to
     copy_zone: str = ""  # where the painting leaves open space for the copy
+    copy_ground: str = ""  # what in the scene makes that open space (a dusk sky, a plaster wall)
     trajectory: str = "layout"  # "layout" (layout, then paint around) | "bg" (paint, then layout on top)
     image_plan: str = ""  # the director's treatment of the finished image (shown to the user; context for every step)
     design_language: dict[str, str] = {}  # mood, typography, shapes, imagery (the director's design language)
@@ -217,6 +218,7 @@ class Cohort(BaseModel):
     insight: str = ""  # the human truth the design plays on
     trend: str = ""  # the current visual trend it commits to
     copy_zone: str = ""  # where the painting leaves open space for the copy
+    copy_ground: str = ""  # what in the scene makes that open space (a dusk sky, a plaster wall)
     trajectory: str = "layout"  # "layout" (layout, then paint around) | "bg" (paint, then layout on top)
     image_plan: str = ""  # the director's treatment of the finished image (shown to the user; context for every step)
     design_language: dict[str, str] = {}  # mood, typography, shapes, imagery (the director's design language)

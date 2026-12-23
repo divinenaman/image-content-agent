@@ -84,6 +84,7 @@ def _cohort_to_brief(job: Job, c: Cohort) -> Brief:
         insight=c.insight,
         trend=c.trend,
         copy_zone=c.copy_zone,
+        copy_ground=c.copy_ground,
         trajectory=c.trajectory,
         image_plan=c.image_plan,
         bg_prompt=c.bg_prompt,
