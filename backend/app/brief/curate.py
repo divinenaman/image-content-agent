@@ -20,6 +20,7 @@ from .. import llm
 from ..models import Asset, Grammar
 from . import style_cards
 from .contact import reference_sheet
+from .shortlist import asset_facts
 from .fastplan import _is_element, rank_elements
 
 log = logging.getLogger("ica.plan")
@@ -53,7 +54,7 @@ def library_index(catalog: list[Asset]) -> list[dict]:
         if a.kind == "doc":
             continue
         row = {"id": a.id, "name": a.name, "kind": a.kind, "cls": a.cls, "semantic": a.semantic[:120],
-               "tags": a.tags[:5], "colors": a.colors[:3]}
+               "tags": a.tags[:5], "colors": a.colors[:3], **asset_facts(a)}
         if a.cls == "reference" and a.style_card:
             row["style_card"] = style_cards.summary(a.style_card)
         out.append(row)

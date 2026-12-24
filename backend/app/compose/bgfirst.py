@@ -17,9 +17,9 @@ _ZONE_TONE = {
     "calm": "an even, low-detail tone",
 }
 # a clause that only says what not to paint: "no text", "no letters, no numbers"
-_NOT_PAINTED = re.compile(
-    r"^\s*(?:and\s+)?(?:no|never|zero|without)\b[^,;]*\b(?:texts?|letters?|lettering|numbers?|digits?|"
-    r"symbols?|words?|logos?|signs?|captions?|typography|watermarks?|photorealism)\b[^,;]*$", re.I)
+# a clause that says what is NOT there ("no gradients", "with no text"): FLUX
+# reads the thing it names and tends to paint it
+_NOT_PAINTED = re.compile(r"^\s*(?:and\s+|with\s+)?(?:no|never|zero|without)\b", re.I)
 
 
 def drop_not_painted(text: str) -> str:
@@ -51,9 +51,8 @@ def scene_prompt(brief: Brief, grammar=None, brand_id: str = "") -> str:
         lines.append(f"Visual trend: {brief.trend} — commit to it, make it feel current and scroll-stopping.")
     zone = brief.copy_zone or "top"
     ground = " ".join((brief.copy_ground or "").split()).rstrip(".")
-    first, _, rest = ground.partition(" ")
-    if first in ("The", "A", "An") and rest:
-        ground = f"{first.lower()} {rest}"
+    if ground[:2].istitle() and not ground[:2].isupper():  # "Deep sky" reads inside the sentence; "UV" stays
+        ground = ground[0].lower() + ground[1:]
     # the planner's ground (a dusk sky, a plaster wall) names what fills the open
     # area; it wins over the tone guessed from the ink, which may contradict it
     fill = f"{ground}, plain and even" if ground else _ZONE_TONE[_copy_need(brief)]

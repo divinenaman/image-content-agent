@@ -209,7 +209,13 @@ def gemini_text_models() -> list[str]:
 
 GEMINI_TEXT_MODELS = gemini_text_models() or ["gemini-3.5-flash-lite"]
 GEMINI_TEXT_MODEL = GEMINI_TEXT_MODELS[0]
-GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
+def gemini_vision_models() -> list[str]:
+    """GEMINI_VISION_MODEL may list several models, like GEMINI_TEXT_MODEL."""
+    return [m.strip() for m in os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").split(",") if m.strip()]
+
+
+GEMINI_VISION_MODELS = gemini_vision_models() or ["gemini-3.5-flash-lite"]
+GEMINI_VISION_MODEL = GEMINI_VISION_MODELS[0]
 # the chat agent on Gemini (tool calls through the OpenAI-compatible endpoint)
 GEMINI_AGENT_MODEL = os.getenv("GEMINI_AGENT_MODEL", "gemini-3.5-flash-lite")
 # providers tried, in order, after LLM_TEXT_BACKEND when it cannot answer

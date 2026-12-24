@@ -23,7 +23,7 @@ CRITIC_SYSTEM = """You are an exacting executive creative director judging pitch
 - sells: the viewer gets the one thing to believe or do in 2 seconds, and it is this brand's promise, not any brand's; a clever picture with no message scores at most 3
 - story: the picture alone shows a setup, a turn and a payoff that the viewer feels; a decorative scene or a lone object with nothing happening scores at most 4
 - originality: a real visual twist (an object doing double duty, a scale surprise, type as picture), not the obvious first thought
-- brand_fit: it feels like THIS brand: its design_voice (expressiveness level, signature devices, rendering, what it never does), palette and art style
+- brand_fit: it feels like THIS brand: its design_voice (expressiveness level, signature devices, rendering, what it never does), palette and art style; the rendering may go beyond the art style (richer material, depth and light) while the ad stays recognisably this brand
 - request_fit: it answers the request exactly: its facts, occasion, audience and any explicit direction from the user
 - paintability: an image model can paint the picture convincingly with no lettering, numbers or the brand's own characters; a picture that only works with words in it (labelled chips or tags, signs, speech bubbles that say something) scores at most 3, and so does one whose hero must sit where the copy goes
 - visual_craft: it promises a crafted, deliberate image (layered composition, a specific rendering, light, texture), never generic stock or a pale gradient

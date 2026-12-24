@@ -41,6 +41,15 @@ class Asset(BaseModel):
     role_lock: Literal["user", "auto"] = "auto"
     # references: the image read as a design recipe (brief/style_cards.py); {} when none
     style_card: dict[str, Any] = {}
+    # how the PNG composites, read from its pixels at ingest (ingest/facts.py):
+    #   form = "cutout" (transparent around the subject) | "plain_bg" (one flat colour) | "scene" (busy edges)
+    form: str = ""
+    bg_color: str = ""  # the flat background's hex when form is "plain_bg"
+    coverage: Optional[float] = None  # share of the canvas the subject fills
+    # how it looks, read by the ingest vision call
+    rendering: str = ""  # e.g. "flat vector icon", "soft 3D", "photo", "line art"
+    outline: str = ""  # e.g. "none", "thick navy"
+    brand_mark: Optional[bool] = None  # only the real one will do (logo, mascot, signature icon); None = unknown
     # set on a chat-only upload: usable by that chat's designs, never listed in the library
     chat_id: str = ""
 

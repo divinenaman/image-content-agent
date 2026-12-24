@@ -668,7 +668,7 @@ def _gemini_text_call(model: str, parts: list[dict], system: str = "", json_mode
 
 
 _DAILY_QUOTA = "exceeded your current quota"
-_GEMINI_SPENT: set[str] = set()  # text models whose daily quota ran out in this process
+_GEMINI_SPENT: set[str] = set()  # models whose daily quota ran out in this process
 
 
 class GeminiSpent(RuntimeError):
@@ -692,10 +692,8 @@ def _gemini_ask(system: str, user, json_mode: bool = False, vision: bool = False
                 m = re.match(r"^data:([^;]+);base64,(.+)$", src, re.S)
                 if m:
                     parts.append({"inline_data": {"mime_type": m.group(1), "data": m.group(2)}})
-    if vision:
-        return _gemini_text_call(config.GEMINI_VISION_MODEL, parts, system=system, json_mode=json_mode,
-                                 temperature=temperature)
-    models = [m for m in config.GEMINI_TEXT_MODELS if m not in _GEMINI_SPENT]
+    models = [m for m in (config.GEMINI_VISION_MODELS if vision else config.GEMINI_TEXT_MODELS)
+              if m not in _GEMINI_SPENT]
     if not models:
         raise RuntimeError("every gemini text model has spent its quota for today")
     for i, model in enumerate(models):

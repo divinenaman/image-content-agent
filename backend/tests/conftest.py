@@ -64,3 +64,18 @@ def _no_real_fallback_providers(monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "image_routing: tests llm.generate_image/edit_image routing (backends mocked)")
+    config.addinivalue_line("markers", "job_curation: tests the job path's curation call (not stubbed)")
+
+
+@pytest.fixture(autouse=True)
+def _no_job_curation(request, monkeypatch):
+    """Planner tests script the director's LLM replies one by one; the job
+    path's curation call would take one of them. Tests of curation itself call
+    `job_curation` directly (marked job_curation)."""
+    if request.node.get_closest_marker("job_curation"):
+        yield
+        return
+    from app.brief import fastplan
+
+    monkeypatch.setattr(fastplan, "job_curation", lambda *a, **k: None)
+    yield

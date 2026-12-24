@@ -41,3 +41,36 @@ def test_the_vision_placer_sees_each_pieces_part_in_the_story():
                     why="payoff: the streak survives the party")
     d = onbg._describe("art1", [art], {"flame": Asset(id="flame", name="flame", kind="charm", png="x.png")})
     assert d["part"].startswith("payoff")
+
+
+def test_on_cloudflare_every_negated_clause_is_dropped_not_only_text():
+    from app.compose import bgfirst
+    out = bgfirst.drop_not_painted("Bold solid colours, no gradients, with no textures. A snowy hill at dusk.")
+    assert out == "Bold solid colours. A snowy hill at dusk."
+
+
+def test_a_capitalised_ground_of_any_word_reads_inside_the_sentence():
+    from app.compose import bgfirst
+    b = Brief(job_id="j", use_case="x", copy=CopyBlock(headline="h"), copy_zone="top",
+              bg_story="a canyon", copy_ground="Deep uniform dark cyan sky")
+    assert "canvas): deep uniform dark cyan sky, plain and even" in bgfirst.scene_prompt(b, Grammar())
+
+
+def test_the_look_prefers_real_material_depth_and_light_over_flat_clip_art():
+    system = fastplan.DESIGN_SYSTEM
+    assert "clip art" in system and "material, depth and light" in system
+
+
+def test_brand_fit_lets_the_rendering_go_beyond_the_art_style():
+    brand_fit = next(line for line in critic.CRITIC_SYSTEM.splitlines() if line.startswith("- brand_fit"))
+    assert "beyond" in brand_fit
+
+
+def test_vision_rotates_across_its_models_too(monkeypatch):
+    monkeypatch.setenv("GEMINI_VISION_MODEL", "v-a,v-b")
+    from app import config
+    assert config.gemini_vision_models() == ["v-a", "v-b"]
+
+
+def test_a_brand_character_without_an_asset_is_never_painted():
+    assert "a brand character with no asset in element_pool is left out" in fastplan.DESIGN_SYSTEM
