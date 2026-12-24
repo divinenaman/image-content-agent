@@ -81,3 +81,11 @@ def test_the_design_step_is_told_the_feed_hierarchy():
     s = fastplan.DESIGN_SYSTEM
     assert "thumb size" in s
     assert "never outsizes the headline" in s
+
+
+def test_the_planner_pictures_the_finished_ad_before_placing_pieces():
+    """Pieces come from the planner's picture of the finished ad; nothing is
+    added that the picture does not hold, so nothing has to be removed later."""
+    s = fastplan.DESIGN_SYSTEM
+    assert "exactly what image_plan shows" in s
+    assert "every piece it holds" in s

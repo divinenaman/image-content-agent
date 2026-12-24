@@ -49,6 +49,7 @@ def test_vision_place_uses_the_shared_parser(tmp_path, monkeypatch):
               placements=[Placement(kind="text", role="headline", rect=[0.1, 0.1, 0.4, 0.1], content="Hi")])
     monkeypatch.setattr(llm, "img_part", lambda p, detail="high": {"type": "image"})
     monkeypatch.setattr(llm, "chat_vision",
-                        lambda *a, **k: '<think>{"units": []}</think>```json\n{"units": [{"id": "copy", "x": 0.5, "y": 0.6}]}\n```')
+                        lambda *a, **k: '<think>{"units": []}</think>```json\n{"units": [{"id": "copy", "spot": 1}]}\n```')
+    monkeypatch.setattr(onbg, "candidate_spots", lambda busy, w, h, **k: [[0.5, 0.6, w, h]])
     ps = onbg.vision_place(str(bg), b)
     assert ps and abs(ps[0].rect[0] - 0.5) < 1e-6 and abs(ps[0].rect[1] - 0.6) < 1e-6

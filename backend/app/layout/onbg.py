@@ -12,8 +12,10 @@ calm areas are:
 - the logo is left to the design-system pass (a free corner).
 
 `vision_place` is the first choice: a vision model looks at the painting and
-places the units (copy, each art piece, logo) like an art director; answers
-that are missing or clash fall back to the calm-area search per unit.
+places the units like an art director. The copy is one designed column
+(system.copy_column); the model picks its spot from numbered candidates code
+computes on the calm areas, never free coordinates. Art and logo answers that
+are missing or clash fall back to the calm-area search per unit.
 
 Sizes are kept: the design-system pass sets type and spacing afterwards.
 """
@@ -23,11 +25,14 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from ..models import Brief, Placement
+from .system import copy_column
 
 BADGE_RATIO = 3.0  # a shape up to this many times its art's area is a badge, not a backdrop
 MARGIN = 0.06
 STEP = 0.02
 ZONE_BIAS = 0.6  # the scene was painted to leave this zone open: trust it strongly
+SPOTS = 5  # candidate spots for the copy column shown to the vision model
+SPOT_APART = 0.15  # candidates differ by at least this (|dx| + |dy|), so each is a real choice
 
 
 def busyness(bg_path: str, size: int = 160) -> np.ndarray:
@@ -76,6 +81,29 @@ def _bounds(ps: list[Placement]) -> list[float]:
     return [x0, y0, x1 - x0, y1 - y0]
 
 
+def candidate_spots(busy: np.ndarray, w: float, h: float, zone: str = "", avoid: list[list[float]] = (),
+                    k: int = SPOTS) -> list[list[float]]:
+    """Up to k places for a w x h box inside the margins, calmest first (the
+    reserved zone breaks near-ties), each at least SPOT_APART from the others
+    and clear of `avoid`. Options for the vision model to choose from."""
+    scored = []
+    for y in np.arange(MARGIN, max(MARGIN, 1 - MARGIN - h) + 1e-9, STEP):
+        for x in np.arange(MARGIN, max(MARGIN, 1 - MARGIN - w) + 1e-9, STEP):
+            r = [float(x), float(y), w, h]
+            if any(_overlap(r, a) for a in avoid):
+                continue
+            z = _zone_score(r, zone)
+            scored.append((_mean(busy, r) * (1 + ZONE_BIAS * z) + 0.15 * z, r))
+    scored.sort(key=lambda t: t[0])
+    picked: list[list[float]] = []
+    for _, r in scored:
+        if all(abs(r[0] - q[0]) + abs(r[1] - q[1]) >= SPOT_APART for q in picked):
+            picked.append(r)
+            if len(picked) == k:
+                break
+    return picked
+
+
 def _best_spot(busy: np.ndarray, w: float, h: float, zone: str = "", avoid: list[list[float]] = ()) -> list[float]:
     best, best_score = None, 1e9
     xs = np.arange(MARGIN, max(MARGIN, 1 - MARGIN - w) + 1e-9, STEP)
@@ -110,7 +138,8 @@ def _holds(shape: Placement, p: Placement) -> bool:
 
 
 def place_prep(brief: Brief) -> list[Placement]:
-    """A copy of the placements without planned backdrops (the painting is the backdrop)."""
+    """A copy of the placements without planned backdrops (the painting is the
+    backdrop), the copy set as one column (system.copy_column)."""
     ps = [p.model_copy(deep=True) for p in brief.placements]
     # the painting replaces planned backdrops: a shape holding neither copy nor
     # art (a band, a colour block) would only cover the scene's subject
@@ -126,7 +155,10 @@ def place_prep(brief: Brief) -> list[Placement]:
         # a badge around art stays; a card many times the art's size is a backdrop
         return bool(art) and s.rect[2] * s.rect[3] <= BADGE_RATIO * sum(a.rect[2] * a.rect[3] for a in art)
 
-    return [p for p in ps if keep(p)]
+    kept = [p for p in ps if keep(p)]
+    cta_fill = next((str(r.get("hex") or "") for r in brief.palette_roles or []
+                     if any(w in str(r.get("use") or "").lower() for w in ("cta", "button"))), "")
+    return copy_column(kept, palette=list(brief.palette or []), cta_fill=cta_fill)
 
 
 BUSY_COPY = 0.25  # copy on paint busier than this (0 flat .. 1 busiest) does not read as designed
@@ -192,9 +224,10 @@ VISION_SYSTEM = """You are a senior art director. You get a finished background 
 post (a faint grid marks positions: 0.0 is the left/top edge, 1.0 the right/bottom edge) and the design
 units that will be laid on top of it. Place every unit ON this painting like a designer would:
 
-- copy: the text block. Put it on the calmest, most even-toned area whose tone contrasts with its ink
-  (dark ink on a light area, light ink on a dark area). Never over a face, a person, the focal subject
-  or busy detail.
+- copy: the text column, already designed. The painting shows numbered boxes, each a spot where the
+  whole column fits. Pick the ONE spot where it reads best and the picture still tells its story: an
+  even-toned area whose tone contrasts with its ink (dark ink on a light area, light ink on a dark
+  area), never over a face, a person, the focal subject or busy detail, in balance with the subject.
 - art: brand illustrations. Put each where it belongs in the scene - on a surface, beside the subject,
   in open sky - near its painted stage if one is given. Never over a face or the copy. Never on an area
   of the same colour as the art, or it merges. A unit's "part" says what it does in the ad's story:
@@ -203,7 +236,8 @@ units that will be laid on top of it. Place every unit ON this painting like a d
   object of a similar colour.
 - Units never overlap each other. Keep everything between 0.05 and 0.95.
 
-Return JSON only: {"units": [{"id": "<unit id>", "x": <left 0..1>, "y": <top 0..1>, "why": "<short>"}]}
+Return JSON only: {"units": [{"id": "copy", "spot": <box number>, "why": "<short>"},
+                             {"id": "<art or logo unit id>", "x": <left 0..1>, "y": <top 0..1>, "why": "<short>"}]}
 x and y are the unit's TOP-LEFT corner; its width and height stay as given."""
 
 
@@ -224,6 +258,25 @@ def _gridded(bg_path: str) -> str:
         d.text((x + 2, 2), f"{k / 10:.1f}", fill=(255, 0, 255))
         d.text((2, y + 2), f"{k / 10:.1f}", fill=(255, 0, 255))
     out = Path(bg_path).with_name(Path(bg_path).stem + "_grid.jpg")
+    im.save(out, quality=85)
+    return str(out)
+
+
+def _spotted(bg_path: str, spots: list[list[float]]) -> str:
+    """The gridded painting with each candidate copy spot as a numbered box."""
+    from pathlib import Path
+
+    from PIL import ImageDraw, ImageFont
+
+    im = Image.open(_gridded(bg_path)).convert("RGB")
+    d = ImageDraw.Draw(im)
+    W, H = im.size
+    font = ImageFont.load_default(size=max(14, W // 24))
+    for n, (x, y, w, h) in enumerate(spots, 1):
+        box = [x * W, y * H, (x + w) * W, (y + h) * H]
+        d.rectangle(box, outline=(255, 0, 255), width=3)
+        d.text((box[0] + 6, box[1] + 4), str(n), fill=(255, 0, 255), font=font, stroke_width=2, stroke_fill=(0, 0, 0))
+    out = Path(bg_path).with_name(Path(bg_path).stem + "_spots.jpg")
     im.save(out, quality=85)
     return str(out)
 
@@ -289,15 +342,29 @@ def vision_place(
 
     from .refine import plan_context
 
-    parts = [{"type": "text", "text": f"The creative plan:\n{plan_context(brief)}\nUnits:\n{json.dumps(desc)}"},
-             llm.img_part(_gridded(bg_path))]
+    busy = busyness(bg_path)
+    _, _, cw, ch = _bounds(units["copy"])
+    staged = [_bounds(u) for uid, u in units.items() if uid not in ("copy", "logo")
+              and str((u[-1].style or {}).get("stage") or "").strip()]
+    spots = candidate_spots(busy, cw, ch, zone=brief.copy_zone, avoid=staged)
+    if not spots:
+        return None
+    listed = "; ".join(f"spot {n}: x {x:.2f}, y {y:.2f}" for n, (x, y, _, _) in enumerate(spots, 1))
+    parts = [{"type": "text", "text": f"The creative plan:\n{plan_context(brief)}\nUnits:\n{json.dumps(desc)}\n"
+                                      f"Copy column spots (numbered boxes on the painting, top-left corners): {listed}"},
+             llm.img_part(_spotted(bg_path, spots))]
     if sheet and Path(sheet).exists():
         parts += [{"type": "text", "text": "The brand assets these units show:"}, llm.img_part(sheet)]
     raw = llm.chat_vision(VISION_SYSTEM, parts, json_mode=True, attempts=2)
     answer = {u.get("id"): u for u in (llm.parse_json_reply(raw).get("units") or []) if isinstance(u, dict)}
-    if "copy" not in answer:
+    try:
+        n = int((answer.get("copy") or {})["spot"])
+    except (KeyError, TypeError, ValueError):
+        return None  # no usable spot: the caller falls back to the calm-area search
+    if not 1 <= n <= len(spots):
         return None
-    busy = busyness(bg_path)
+    spot = spots[n - 1]
+    answer["copy"] = {"x": spot[0], "y": spot[1]}
     taken: list[list[float]] = []
     order = ["copy"] + [u for u in units if u not in ("copy", "logo")] + (["logo"] if "logo" in units else [])
     for uid in order:

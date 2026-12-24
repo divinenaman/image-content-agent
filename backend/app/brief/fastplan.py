@@ -81,6 +81,7 @@ When element_pool entries carry a "why", an art director chose them for this req
 
 Hard limits (the machinery needs them):
 - rect = fractions [x, y, w, h] of the canvas. Text stays inside the canvas and never overlaps other text. Text size comes from its box: give big type a big box.
+- placements are exactly what image_plan shows: picture the finished ad first, then place only the pieces that picture holds. A piece added for safety (a second body line, an extra icon, a badge, a decorative shape) is clutter the eye has to skip; if it is not in image_plan it is not placed.
 - kind "text": role headline|sub|body|cta (or stat|stat_label|source); content = the exact final string; style.color = font colour (hex), it must read on what is under it. Text has no box unless you place a shape under it (e.g. role "cta_pill").
 - Data is drawn by code, never painted: for any number worth showing as a picture use kind "shape" with style {{"shape": "chart", "chart": {{...}}}}:
   donut {{"type": "donut", "value": 0-100, "color": hex, "track": hex}} (put its number as a text piece in the ring's centre);
@@ -103,7 +104,7 @@ Output ONLY JSON:
  "palette_roles": [{{"hex": "#hex", "use": "<what this colour does: background, headline ink, CTA, accent>"}}],
  "copy_zone": "top"|"bottom"|"left"|"right"|"top left"|"top right"|"bottom left"|"bottom right",
  "copy_ground": "<what in the scene itself fills the copy_zone, plain and even: a clear dusk sky, a bare plaster wall, a linen tablecloth, deep shadow>",
- "image_plan": "<5-8 sentences: the finished image as the viewer sees it, where the eye goes, and why each asset is where it is>",
+ "image_plan": "<5-8 sentences, written before any placement: the finished ad as the viewer sees it in a feed, every piece it holds (the picture, each line of copy, each asset, the logo, the CTA), where the eye goes, and why each piece is where it is>",
  "bg_prompt": str, "palette": ["#hex"],
  "copy": {{"headline": str, "sub": str, "body": [str], "cta": str}},
  "placements": [{{"kind": "text"|"image"|"shape", "role": str, "rect": [x, y, w, h], "content": str, "asset_id": str, "style": {{}}, "why": "<one line: its part in the story (hero, proof, payoff, signature, call to act), then why here, at this size>"}}],

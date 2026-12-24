@@ -8,7 +8,7 @@ from PIL import Image
 from app import llm, store
 from app.brief import fastplan
 from app.compose import bgfirst
-from app.layout import onbg
+from app.layout import onbg, system
 from app.models import Asset, Brief, CopyBlock, Grammar, Placement
 
 
@@ -37,7 +37,8 @@ def test_the_copy_block_moves_onto_the_calm_side_of_the_painting(tmp_path):
     for p in out:
         assert p.rect[0] >= 0.48, (p.role, p.rect)  # all of the copy block is on the calm right half
     head, sub = out[0], out[1]
-    assert abs((sub.rect[1] - head.rect[1]) - (0.24 - 0.1)) < 1e-6  # the block moves as one, spacing kept
+    rhythm = system.GAP * system.GAP_AFTER["headline"]  # the copy is one column: the rhythm gap
+    assert abs((sub.rect[1] - head.rect[1]) - (head.rect[3] + rhythm)) < 1e-6  # the block moves as one
 
 
 def test_art_goes_to_a_calm_spot_away_from_the_copy(tmp_path):
