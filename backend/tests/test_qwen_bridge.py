@@ -197,3 +197,29 @@ def test_qwen_paints_background_first_with_no_reference(monkeypatch):
     monkeypatch.delenv("FILL_REFERENCE", raising=False)
     monkeypatch.setattr(config, "IMAGE_BACKEND", "qwen")
     assert config.image_profile() == {"trajectories": ["bg"], "reference": "none"}
+
+
+# ── which image model the bridge drives ──
+
+def test_the_image_model_is_sent_on_both_image_endpoints(bridge, monkeypatch, tmp_path):
+    calls, _ = bridge
+    monkeypatch.setattr(qwen_bridge, "IMAGE_MODEL", "flux")
+    qwen_bridge.generate("a lit hearth")
+    src = tmp_path / "src.png"
+    src.write_bytes(png())
+    qwen_bridge.edit("warmer", src)
+    assert calls[0]["json"]["model"] == "flux"
+    assert calls[1]["data"]["model"] == "flux"
+
+
+def test_only_qwen_images_lose_the_bottom_strip(bridge, monkeypatch):
+    """The crop removes Qwen's stamp; Flux images are kept whole."""
+    _, answer = bridge
+    im = Image.new("RGB", (1000, 1000), "white")
+    im.paste((255, 0, 0), (0, 960, 1000, 1000))
+    raw = BytesIO()
+    im.save(raw, format="PNG")
+    answer["resp"] = FakeResp(body=image_body(raw.getvalue()))
+    monkeypatch.setattr(qwen_bridge, "IMAGE_MODEL", "flux")
+    out = Image.open(BytesIO(qwen_bridge.generate("x", size="1000x1000"))).convert("RGB")
+    assert out.getpixel((500, 990)) == (255, 0, 0)

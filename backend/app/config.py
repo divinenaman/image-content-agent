@@ -131,7 +131,7 @@ def image_model_label() -> str:
         "fal": FAL_IMAGE_MODEL,
         "cloudflare": CF_IMAGE_MODEL,
         "openai": f"{OPENAI_IMAGE_MODEL} ({OPENAI_IMAGE_MODE})",
-        "qwen": "qwen-image (bridge)",
+        "qwen": f"{os.getenv('QWEN_BRIDGE_IMAGE_MODEL', 'qwen')} (bridge)",
     }.get(IMAGE_BACKEND, IMAGE_MODEL)
 
 
