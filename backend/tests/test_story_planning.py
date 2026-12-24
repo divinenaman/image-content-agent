@@ -74,3 +74,10 @@ def test_vision_rotates_across_its_models_too(monkeypatch):
 
 def test_a_brand_character_without_an_asset_is_never_painted():
     assert "a brand character with no asset in element_pool is left out" in fastplan.DESIGN_SYSTEM
+
+
+def test_the_design_step_is_told_the_feed_hierarchy():
+    """A feed ad is read at thumb size: the headline must win after the hero."""
+    s = fastplan.DESIGN_SYSTEM
+    assert "thumb size" in s
+    assert "never outsizes the headline" in s
