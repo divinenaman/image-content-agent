@@ -67,6 +67,8 @@ Expressiveness: design_voice is how this brand designs (expressiveness 1 sober .
 - 4-5, bold and layered (Spotify- or Shopify-like): a layered, intricate composition, unexpected crops and scale jumps, overlapping planes, texture and rich rendering, type that plays with the picture.
 At every level the picture is crafted and deliberate: a specific rendering style, a named light, real texture and depth, a designed composition. Never a generic stock scene, a pale gradient, soft glow spots or bokeh blobs. Use the brand's signature devices and never do what its "never" list forbids.
 
+Design like an interior designer furnishing one room: fix one design language first, then derive every element from it. One motif (a shape or object idea) recurs across the painted scene, the shapes and the type treatment; one material family and one light are shared by the scene and by the setting each placed asset sits in, so the brand art belongs to the room instead of floating on it. Think as the brand manager too: the ad sells one thing, and its story (the assigned concept's setup, turn and payoff) must read in the finished picture in 2 seconds. Every piece plays a part in that story (hero, proof, payoff, signature, call to act); a piece with no part is cut.
+
 Today is {today}. The request is the user's own words. Words meant for the VIEWER (a headline or line they wrote, offers, prices, codes, dates, names) appear in the copy exactly as written. Instructions about the design (colours, fonts, illustration style, mascot, logo rules, layout, number of variants) are instructions to you, never copy.
 
 If the request names an occasion or season (New Year, Diwali, Black Friday, summer), the picture shows it at a glance (e.g. fireworks, diyas, snow) unless the user says otherwise; an offer, launch or announcement stays the hero.
@@ -89,14 +91,14 @@ Hard limits (the machinery needs them):
 - Typography is a design tool, not a label: follow type_system. Set style.font on every text piece from it, and use its treatments (type_system.style_keys: case, tracking, stroke, highlight, rotation, stack) where they make the idea land: a stacked headline with one huge word, a two-colour line, an outlined echo, a highlighted label. Display type can be enormous; small copy stays quiet.
 - kind "image": asset_id = an exact id from element_pool, each asset at most once; use an asset only when it carries the idea (few or none is fine). A mascot, logo or product the user wants is its REAL asset from the pool; if the pool has none, leave it out. Every image except the logo carries style.stage: the setting it sits in within the painted scene (what it rests on or is framed by), without naming the asset, so it never floats in empty space.
 - kind "shape": style {{"shape": "rect"|"circle"|"pill", "fill": "#hex", "stroke": "#hex", "strokeWidth": n, "radius": n}}; small pieces on top of the scene (a pill, a card, a ring), never a full-canvas background.
-- bg_prompt = the complete, standalone prompt for the painter: scene, art style, palette by colour name, light and mood, and where it stays calm for the copy (light behind dark text, dark behind light text), with a setting at each image's position. The painter sees ONLY bg_prompt (never image_plan), so the visual idea must be in it: name the hero subject that carries the concept (the object, metaphor or scene), how big it is and where it sits, as the first sentence. A pale wash, soft glow or empty gradient is not a picture; calm zones behind copy are fine, but the hero must be painted. Leave the hero out only when a placed brand asset is the hero. The hero and its detail sit beside the copy, never under a text piece's rect: the copy's places stay calm. Describe shapes and proportions, never pixel or point sizes or fonts. Name ONE look the painter knows by name, a medium plus its kind or era (a risograph print, a paper-cut diorama, a claymation still, a 35mm film photograph, a 1990s anime film frame, an isometric 3D toy world), then 3-5 visible signature details of it, each with a limit ("a soft blush wash across both cheeks, never round pink circles"). Say what is there, never what is not: a word the prompt names is a thing the painter tends to draw. Critic words (organic, gouache-like, painterly haze, premium) do not draw anything; name the visible thing instead. The look must suit the flat brand art placed on top, or give that art a surface in the scene to sit on. The copy_zone is a real part of the scene (copy_ground), plain and even there, never a blank box. The painter cannot write: no lettering, numbers, signs, screens, labels or symbol-shaped confetti anywhere, and nothing that exists to hold words (labelled chips or tags, captioned cards, speech bubbles with text), never the brand's assets, logo or characters (the real ones go on top), and nothing already placed (a placed flame means no painted flames).
+- bg_prompt = the complete, standalone prompt for the painter: scene, art style, palette by colour name, light and mood, and where it stays calm for the copy (light behind dark text, dark behind light text), with a setting at each image's position. The painter sees ONLY bg_prompt (never image_plan), so the visual idea must be in it: name the hero subject that carries the concept (the object, metaphor or scene), how big it is and where it sits, as the first sentence. A pale wash, soft glow or empty gradient is not a picture; calm zones behind copy are fine, but the hero must be painted. Leave the hero out only when a placed brand asset is the hero. The hero and its detail sit beside the copy, never under a text piece's rect: the copy's places stay calm. Describe shapes and proportions, never pixel or point sizes or fonts. Name ONE look the painter knows by name that serves the story and carries the design language's material and light, a medium plus its kind or era (a risograph print, a paper-cut diorama, a claymation still, a 35mm film photograph, a 1990s anime film frame, an isometric 3D toy world), then 3-5 visible signature details of it, each with a limit ("a soft blush wash across both cheeks, never round pink circles"). Say what is there, never what is not: a word the prompt names is a thing the painter tends to draw. Critic words (organic, gouache-like, painterly haze, premium) do not draw anything; name the visible thing instead. The look must suit the flat brand art placed on top, or give that art a surface in the scene to sit on. The copy_zone is a real part of the scene (copy_ground), plain and even there, never a blank box. The painter cannot write: no lettering, numbers, signs, screens, labels or symbol-shaped confetti anywhere, and nothing that exists to hold words (labelled chips or tags, captioned cards, speech bubbles with text), never the brand's assets, logo or characters (the real ones go on top), and nothing already placed (a placed flame means no painted flames).
 
 The user reads your plan and may edit it before anything is made, so disclose the whole design: the design language, what each colour does, how the pieces are arranged and why each piece is where it is.
 
 Output ONLY JSON:
 {{"name": str, "idea": str, "insight": str, "trend": str, "focal": str,
  "expressiveness": {{"level": 1-5, "why": "<one line: the brand's level and how this request moves it>"}},
- "design_language": {{"mood": "<the feeling, in a sentence>", "typography": "<fonts, weights, scale and contrast between levels>", "shapes": "<corner radii, pills, cards, lines: the shape vocabulary>", "imagery": "<illustration or photo style, rendering, light, texture>"}},
+ "design_language": {{"motif": "<the one shape or object idea that recurs across scene, shapes and type>", "material_light": "<the one material family and light the scene and every asset's setting share>", "mood": "<the feeling, in a sentence>", "typography": "<fonts, weights, scale and contrast between levels>", "shapes": "<corner radii, pills, cards, lines: the shape vocabulary>", "imagery": "<illustration or photo style, rendering, light, texture>"}},
  "composition": "<3-5 sentences: how the pieces are arranged on the canvas, the reading order, balance, alignment and where space is left open>",
  "palette_roles": [{{"hex": "#hex", "use": "<what this colour does: background, headline ink, CTA, accent>"}}],
  "copy_zone": "top"|"bottom"|"left"|"right"|"top left"|"top right"|"bottom left"|"bottom right",
@@ -104,7 +106,7 @@ Output ONLY JSON:
  "image_plan": "<5-8 sentences: the finished image as the viewer sees it, where the eye goes, and why each asset is where it is>",
  "bg_prompt": str, "palette": ["#hex"],
  "copy": {{"headline": str, "sub": str, "body": [str], "cta": str}},
- "placements": [{{"kind": "text"|"image"|"shape", "role": str, "rect": [x, y, w, h], "content": str, "asset_id": str, "style": {{}}, "why": "<one line: why this piece, here, at this size>"}}],
+ "placements": [{{"kind": "text"|"image"|"shape", "role": str, "rect": [x, y, w, h], "content": str, "asset_id": str, "style": {{}}, "why": "<one line: its part in the story (hero, proof, payoff, signature, call to act), then why here, at this size>"}}],
  "palette_refs": [str]}}
 {format}"""
 
@@ -208,11 +210,13 @@ Today is {today}. Canvas ratio {ratio}. The request is the user's own words: hon
 The recipes are craft from great ads and infographics: borrow their devices (a visual metaphor, a hero object doing double duty, type as image, a bold split) and adapt them to this brand and request. Never copy their content.
 Recipes marked "library_reference": true are the brand's own references an art director chose for this request, with what to "borrow": lean on their craft.
 Recipes marked "user_reference": true come from images the user gave as style references: pitch at least one idea on each of them in its design language (its composition, lighting, camera and focus, colour grade, texture, props, setting and mood, with its device, layout and type treatment), made for this request and brand. Not a replica: a new picture that clearly belongs with the reference. Never copy its words or logos.
-A strong idea is a visual twist, not a topic: the object that becomes something else (a streak flame that is a calendar, a phone that is a passport), a scale surprise, a before/after split, type that is the picture. The picture must be paintable by an image model with no lettering and without the brand's own characters (those are placed on top as real assets).
+Think first as the brand manager who must sell this, then as the art director who makes it seen. Every idea starts from a selling truth: the one thing the viewer should believe or do (sell) and the real feeling or problem in their life it answers (tension). Then the story, told in ONE frame and read in 2 seconds without the headline: a setup, a turn and a payoff, each visible in the picture. The device is how the picture tells that story: the object that becomes something else (a streak flame that is a calendar, a phone that is a passport), a scale surprise, a before/after split, type that is the picture. A clever picture that sells nothing is not an idea; a topic or a mood is not a story. The picture must be paintable by an image model with no lettering and without the brand's own characters (those are placed on top as real assets).
 Fit the brand's design_voice (expressiveness 1 sober .. 5 expressive), moved by the request: up for bold, launch, festival or celebration; down for corporate, report or formal; an explicit direction from the user wins. Sober ideas win by restraint and precision (one confident visual, generous space); expressive ideas by layered, intricate, unexpected pictures. Every idea promises a crafted image (a specific rendering, light and texture), never a generic stock scene or a pale gradient.
 Pitch {pitch} DIFFERENT ideas: brave, instantly readable, on brand, on brief, and as different from each other as possible. A safe "nice scene with the headline on top" is not an idea.
 
-Output ONLY JSON: {{"ideas": [{{"idea": "<one line: the concept>", "device": "<the visual idea that makes it work>",
+Output ONLY JSON: {{"ideas": [{{"idea": "<one line: the concept>", "sell": "<the one thing the viewer should believe or do>",
+ "tension": "<the viewer's real feeling or problem it answers>", "story": "<setup, turn, payoff: what the viewer sees happen in the one frame>",
+ "device": "<the visual idea that makes it work>",
  "picture": "<what the painted image shows; it carries the concept>", "type_move": "<how the typography works: scale, stack, treatment>",
  "recipe_id": "<id of the recipe it borrows from, or empty>"}}]}}"""
 
@@ -272,7 +276,7 @@ def _critic_choice(ideas: list[dict], use_case: str, grammar: Grammar, voice: di
     if not scores:
         return [], {}
     for i in sorted(scores, key=lambda i: -scores[i]["total"]):
-        log.info("[plan] critic %2d/50 %s — %s", scores[i]["total"], ideas[i]["idea"][:50], scores[i]["reason"][:80])
+        log.info(f"[plan] critic %2d/{10 * len(critic.CRITERIA)} %s — %s", scores[i]["total"], ideas[i]["idea"][:50], scores[i]["reason"][:80])
     return critic.choose(ideas, scores, n), scores
 
 
@@ -357,7 +361,7 @@ def _expressiveness(raw) -> Expressiveness | None:
     return Expressiveness(level=level, why=str(raw.get("why") or "").strip()[:240])
 
 
-DESIGN_LANGUAGE_KEYS = ("mood", "typography", "shapes", "imagery")
+DESIGN_LANGUAGE_KEYS = ("motif", "material_light", "mood", "typography", "shapes", "imagery")
 
 
 def _design_language(raw) -> dict[str, str]:

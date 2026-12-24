@@ -127,8 +127,14 @@ def test_the_copy_zone_is_a_part_of_the_scene_when_the_planner_names_it():
     b = Brief(job_id="j", use_case="x", copy=CopyBlock(headline="h"), copy_zone="top",
               bg_story="a lighthouse on a cliff", copy_ground="a wide, clear dusk sky")
     p = bgfirst.scene_prompt(b, Grammar())
-    assert "a wide, clear dusk sky" in p and "top" in p
-    assert "EMPTY" not in p
+    assert "EMPTY area at the top (about 40% of the canvas): a wide, clear dusk sky, plain and even" in p
+
+
+def test_a_capitalised_ground_reads_as_part_of_the_sentence():
+    b = Brief(job_id="j", use_case="x", copy=CopyBlock(headline="h"), copy_zone="top left",
+              bg_story="a party hall", copy_ground="The plain grey floor of the hall.")
+    p = bgfirst.scene_prompt(b, Grammar())
+    assert "at the top left (about 40% of the canvas): the plain grey floor of the hall, plain and even" in p
 
 
 def test_concepts_carry_the_ground_their_copy_sits_on(monkeypatch):

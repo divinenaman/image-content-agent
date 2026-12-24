@@ -197,7 +197,8 @@ units that will be laid on top of it. Place every unit ON this painting like a d
   or busy detail.
 - art: brand illustrations. Put each where it belongs in the scene - on a surface, beside the subject,
   in open sky - near its painted stage if one is given. Never over a face or the copy. Never on an area
-  of the same colour as the art, or it merges.
+  of the same colour as the art, or it merges. A unit's "part" says what it does in the ad's story:
+  place it where it plays that part (a payoff where the story ends, a proof beside what it proves).
 - logo: a corner area that is plain and contrasts with the logo's colour; never touching a painted
   object of a similar colour.
 - Units never overlap each other. Keep everything between 0.05 and 0.95.
@@ -264,6 +265,8 @@ def _describe(uid: str, unit: list[Placement], catalog: dict) -> dict:
         stage = str((art.style or {}).get("stage") or "").strip()
         if stage:
             d["stage"] = stage
+        if art.why:
+            d["part"] = art.why[:120]  # its part in the story: placed where it plays it
     return d
 
 

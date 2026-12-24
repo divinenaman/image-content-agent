@@ -27,7 +27,7 @@ def nv_down(monkeypatch):
 
     monkeypatch.setattr(llm, "_nv_complete", down)
     seen = []
-    monkeypatch.setattr(llm, "_gemini_ask", lambda system, user, json_mode=False, vision=False:
+    monkeypatch.setattr(llm, "_gemini_ask", lambda system, user, json_mode=False, vision=False, **k:
                         seen.append(("gemini", vision)) or "from gemini")
     monkeypatch.setattr(llm, "_cf_ask", lambda *a, **k: seen.append(("cf", k.get("vision"))) or "from cf")
     return seen

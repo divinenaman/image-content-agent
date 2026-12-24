@@ -201,7 +201,14 @@ NVIDIA_VISION_MODELS = _csv(
     "NVIDIA_VISION_MODELS",
     "nvidia/nemotron-3.5-super-vl-120b-a12b,thinkingmachines/inkling-2-mini,minimaxai/minimax-m3.1-flash",
 )
-GEMINI_TEXT_MODEL = os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite")
+def gemini_text_models() -> list[str]:
+    """GEMINI_TEXT_MODEL may list several models, comma separated: each has its
+    own daily quota, so a spent one hands over to the next."""
+    return [m.strip() for m in os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite").split(",") if m.strip()]
+
+
+GEMINI_TEXT_MODELS = gemini_text_models() or ["gemini-3.5-flash-lite"]
+GEMINI_TEXT_MODEL = GEMINI_TEXT_MODELS[0]
 GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
 # the chat agent on Gemini (tool calls through the OpenAI-compatible endpoint)
 GEMINI_AGENT_MODEL = os.getenv("GEMINI_AGENT_MODEL", "gemini-3.5-flash-lite")

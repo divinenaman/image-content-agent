@@ -51,19 +51,18 @@ def scene_prompt(brief: Brief, grammar=None, brand_id: str = "") -> str:
         lines.append(f"Visual trend: {brief.trend} — commit to it, make it feel current and scroll-stopping.")
     zone = brief.copy_zone or "top"
     ground = " ".join((brief.copy_ground or "").split()).rstrip(".")
-    if ground:
-        # the open space is a part of the scene (a dusk sky, a plaster wall), not
-        # a blank box: told "leave an EMPTY area" the painter flattens the picture
-        lines.append(
-            f"Composition: the {zone} of the picture is {ground}, plain and even there, about 40% of the canvas. The focal subject sits on the opposite side, with depth and light leading the eye toward it."
-        )
-    else:
-        lines.append(
-            f"Composition: this is the background of a social ad. Leave a large, EMPTY area at the {zone} "
-            f"(about 40% of the canvas): {_ZONE_TONE[_copy_need(brief)]}, where a headline will be added later. Put the "
-            "focal subject on the opposite side with strong depth and light leading the eye toward that open area. "
-            "Brand artwork will also be placed on top later, so keep one more small calm spot free."
-        )
+    first, _, rest = ground.partition(" ")
+    if first in ("The", "A", "An") and rest:
+        ground = f"{first.lower()} {rest}"
+    # the planner's ground (a dusk sky, a plaster wall) names what fills the open
+    # area; it wins over the tone guessed from the ink, which may contradict it
+    fill = f"{ground}, plain and even" if ground else _ZONE_TONE[_copy_need(brief)]
+    lines.append(
+        f"Composition: this is the background of a social ad. Leave a large, EMPTY area at the {zone} "
+        f"(about 40% of the canvas): {fill}, where a headline will be added later. Put the "
+        "focal subject on the opposite side with strong depth and light leading the eye toward that open area. "
+        "Brand artwork will also be placed on top later, so keep one more small calm spot free."
+    )
     for p in brief.placements or []:
         if p.kind != "image" or "logo" in p.role or not str((p.style or {}).get("stage") or "").strip():
             continue

@@ -14,7 +14,7 @@ IDEAS = [
 
 
 def score(i, total_each):
-    return {"index": i, "originality": total_each, "brand_fit": total_each, "request_fit": total_each,
+    return {"index": i, "sells": total_each, "story": total_each, "originality": total_each, "brand_fit": total_each, "request_fit": total_each,
             "paintability": total_each, "visual_craft": total_each, "reason": f"idea {i}"}
 
 
@@ -31,12 +31,13 @@ def test_ties_go_to_the_idea_most_different_from_those_already_chosen():
 
 def test_scores_are_clamped_and_bad_rows_dropped():
     rows = critic.clamp_scores([{"index": 0, "originality": 40, "brand_fit": -3, "request_fit": "7",
-                                 "paintability": None, "visual_craft": 5, "reason": "x" * 400},
+                                 "paintability": None, "visual_craft": 5, "sells": 3, "story": 4,
+                                 "reason": "x" * 400},
                                 {"index": 99}, "junk", {"index": "1"}], 2)
     assert set(rows) == {0}
     r = rows[0]
     assert r["originality"] == 10 and r["brand_fit"] == 1 and r["request_fit"] == 7 and r["paintability"] == 1
-    assert r["total"] == 10 + 1 + 7 + 1 + 5 and len(r["reason"]) <= 200
+    assert r["total"] == 10 + 1 + 7 + 1 + 5 + 3 + 4 and len(r["reason"]) <= 200
 
 
 def test_the_critic_is_a_separate_cool_call(monkeypatch):
@@ -50,10 +51,10 @@ def test_the_critic_is_a_separate_cool_call(monkeypatch):
     rows = critic.score_ideas(IDEAS[:2], "poster", Grammar(brand="Duo"), {"expressiveness": 2})
     system, payload, kwargs = seen[0]
     assert kwargs["temperature"] <= 0.3
-    for k in ("originality", "brand_fit", "request_fit", "paintability", "visual_craft"):
+    for k in ("sells", "story", "originality", "brand_fit", "request_fit", "paintability", "visual_craft"):
         assert k in system
     assert payload["design_voice"] == {"expressiveness": 2} and len(payload["ideas"]) == 2
-    assert rows[1]["total"] == 45
+    assert rows[1]["total"] == 63
 
 
 def test_ideate_pitches_then_the_critic_chooses(monkeypatch):
@@ -64,7 +65,7 @@ def test_ideate_pitches_then_the_critic_chooses(monkeypatch):
     out = fastplan.ideate("poster", Grammar(), [], 2, "2026-12-14")
     assert [c["idea"] for c in out] == [IDEAS[3]["idea"], IDEAS[2]["idea"]]
     assert "choose" not in systems[0].lower()  # the pitch no longer picks its own winners
-    assert out[0]["critic"]["total"] == 45
+    assert out[0]["critic"]["total"] == 63
 
 
 def test_a_failed_critic_falls_back_to_the_pitch_choice(monkeypatch):

@@ -2,7 +2,7 @@
 
 The pitch call is hot (brave ideas); judging its own pitches in the same call
 favoured the first or safest one. Here a second call scores every idea 1-10 on
-five criteria and the top n by total are built; ties go to the idea least like
+seven criteria and the top n by total are built; ties go to the idea least like
 those already chosen, so the variants spread out.
 """
 from __future__ import annotations
@@ -16,10 +16,12 @@ from ..models import Grammar
 
 log = logging.getLogger("ica.plan")
 
-CRITERIA = ("originality", "brand_fit", "request_fit", "paintability", "visual_craft")
+CRITERIA = ("sells", "story", "originality", "brand_fit", "request_fit", "paintability", "visual_craft")
 CRITIC_TEMPERATURE = 0.2
 
 CRITIC_SYSTEM = """You are an exacting executive creative director judging pitched ideas for ONE brand and ONE request. You did not pitch them. Score every idea 1-10 on each criterion (10 = award-level; 5 = competent but forgettable; a safe "nice scene with the headline on top" scores at most 4 on originality and visual_craft):
+- sells: the viewer gets the one thing to believe or do in 2 seconds, and it is this brand's promise, not any brand's; a clever picture with no message scores at most 3
+- story: the picture alone shows a setup, a turn and a payoff that the viewer feels; a decorative scene or a lone object with nothing happening scores at most 4
 - originality: a real visual twist (an object doing double duty, a scale surprise, type as picture), not the obvious first thought
 - brand_fit: it feels like THIS brand: its design_voice (expressiveness level, signature devices, rendering, what it never does), palette and art style
 - request_fit: it answers the request exactly: its facts, occasion, audience and any explicit direction from the user
@@ -27,7 +29,7 @@ CRITIC_SYSTEM = """You are an exacting executive creative director judging pitch
 - visual_craft: it promises a crafted, deliberate image (layered composition, a specific rendering, light, texture), never generic stock or a pale gradient
 Be strict and use the whole scale. One short line of reason per idea.
 
-Output ONLY JSON: {"scores": [{"index": <idea index>, "originality": n, "brand_fit": n, "request_fit": n, "paintability": n, "visual_craft": n, "reason": "<one line>"}]}"""
+Output ONLY JSON: {"scores": [{"index": <idea index>, "sells": n, "story": n, "originality": n, "brand_fit": n, "request_fit": n, "paintability": n, "visual_craft": n, "reason": "<one line>"}]}"""
 
 
 def _score(value) -> int:
