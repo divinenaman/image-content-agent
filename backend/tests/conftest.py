@@ -68,6 +68,7 @@ def _no_real_fallback_providers(monkeypatch):
 def pytest_configure(config):
     config.addinivalue_line("markers", "image_routing: tests llm.generate_image/edit_image routing (backends mocked)")
     config.addinivalue_line("markers", "job_curation: tests the job path's curation call (not stubbed)")
+    config.addinivalue_line("markers", "craft: tests the craft pass itself (not stubbed)")
 
 
 @pytest.fixture(autouse=True)
@@ -81,4 +82,17 @@ def _no_job_curation(request, monkeypatch):
     from app.brief import fastplan
 
     monkeypatch.setattr(fastplan, "job_curation", lambda *a, **k: None)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_craft_pass(request, monkeypatch):
+    """Flow tests script or refuse LLM calls; the craft pass before each
+    background-first painting would take one. Its own tests are marked craft."""
+    if request.node.get_closest_marker("craft"):
+        yield
+        return
+    from app import flow
+
+    monkeypatch.setattr(flow, "craft_scene", lambda brief, **k: brief.bg_prompt)
     yield

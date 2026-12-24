@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 
 from . import config, llm, store
 from .brief.contact import build_contact_sheet
+from .brief.craft import craft_scene
 from .brief.fastplan import plan_cohorts_llm
 from .compose.fill import fill_background
 from .fidelity.manifest import build_manifest
@@ -368,6 +369,8 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         bg = jdir / f"{vid}_bg.png"
         painted = False
         if brief.trajectory == "bg":
+            _stage(vid, "art director writing the painter's brief")
+            brief.bg_prompt = craft_scene(brief, design_voice=getattr(ctx.grammar, "design_voice", None))
             try:
                 _paint_scene_and_place(ctx, vid, variant, brief, bg, str(contact))
                 painted = True
