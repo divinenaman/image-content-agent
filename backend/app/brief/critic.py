@@ -22,7 +22,7 @@ CRITIC_TEMPERATURE = 0.2
 CRITIC_SYSTEM = """You are an exacting executive creative director judging pitched ideas for ONE brand and ONE request. You did not pitch them. Score every idea 1-10 on each criterion (10 = award-level; 5 = competent but forgettable; a safe "nice scene with the headline on top" scores at most 4 on originality and visual_craft):
 - sells: the viewer gets the one thing to believe or do in 2 seconds, and it is this brand's promise, not any brand's; a clever picture with no message scores at most 3
 - story: the picture alone shows a setup, a turn and a payoff that the viewer feels; a decorative scene or a lone object with nothing happening scores at most 4
-- originality: a real visual twist (an object doing double duty, a scale surprise, type as picture), not the obvious first thought
+- originality: a real visual twist (an object doing double duty, a scale surprise, type as picture), not the obvious first thought; an idea whose hero is one of the request's cliches (listed in cliches) scores at most 3 unless the picture visibly subverts it, and objects arranged on a surface with nothing happening score at most 4
 - brand_fit: it feels like THIS brand: its design_voice (expressiveness level, signature devices, rendering, what it never does), palette and art style; the rendering may go beyond the art style (richer material, depth and light) while the ad stays recognisably this brand
 - request_fit: it answers the request exactly: its facts, occasion, audience and any explicit direction from the user
 - paintability: an image model can paint the picture convincingly with no lettering, numbers or the brand's own characters; a picture that only works with words in it (labelled chips or tags, signs, speech bubbles that say something) scores at most 3, and so does one whose hero must sit where the copy goes
@@ -52,10 +52,11 @@ def clamp_scores(rows, n_ideas: int) -> dict[int, dict]:
     return out
 
 
-def score_ideas(ideas: list[dict], use_case: str, grammar: Grammar, voice: dict) -> dict[int, dict]:
+def score_ideas(ideas: list[dict], use_case: str, grammar: Grammar, voice: dict,
+                cliches: list[str] | None = None) -> dict[int, dict]:
     """One low-temperature call over every idea; {} when nothing usable comes back."""
     payload = {"request": use_case, "brand": grammar.brand, "palette": grammar.palette or [],
-               "art_style": grammar.art_style, "design_voice": voice or {},
+               "art_style": grammar.art_style, "design_voice": voice or {}, "cliches": cliches or [],
                "ideas": [{"index": i, **{k: v for k, v in idea.items() if k != "recipe"}} for i, idea in enumerate(ideas)]}
     raw = llm.chat_text(CRITIC_SYSTEM, json.dumps(payload, ensure_ascii=False), model="pro", json_mode=True,
                         temperature=CRITIC_TEMPERATURE)

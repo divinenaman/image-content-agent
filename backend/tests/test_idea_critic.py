@@ -79,3 +79,19 @@ def test_a_failed_critic_falls_back_to_the_pitch_choice(monkeypatch):
 
     monkeypatch.setattr(llm, "chat_text", text)
     assert [c["idea"] for c in fastplan.ideate("poster", Grammar(), [], 2, "")] == [IDEAS[2]["idea"], IDEAS[0]["idea"]]
+
+
+def test_the_pitch_names_the_cliches_and_the_critic_scores_against_them(monkeypatch):
+    """The obvious pictures for the request are named first, so the pitch can
+    get past them and the critic can mark an idea built on one."""
+    monkeypatch.setattr(fastplan, "recipes_for", lambda *a, **k: [])
+    cliches = ["a pile of gift boxes", "fireworks over a skyline"]
+    replies = [json.dumps({"cliches": cliches, "ideas": IDEAS}),
+               json.dumps({"scores": [score(0, 9), score(1, 2), score(2, 3), score(3, 4)]})]
+    seen = []
+    monkeypatch.setattr(llm, "chat_text", lambda s, u, **k: seen.append((s, json.loads(u))) or replies.pop(0))
+    fastplan.ideate("poster", Grammar(), [], 2, "2026-12-14")
+    pitch_system, critic_system, critic_payload = seen[0][0], seen[1][0], seen[1][1]
+    assert "cliches" in pitch_system and "shot" in pitch_system
+    assert critic_payload["cliches"] == cliches
+    assert "cliches" in critic_system

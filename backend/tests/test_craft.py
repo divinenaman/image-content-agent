@@ -48,3 +48,10 @@ def test_a_failed_or_empty_answer_keeps_the_planner_scene(monkeypatch):
 def test_a_brief_with_no_planner_scene_is_left_alone(monkeypatch):
     monkeypatch.setattr(llm, "chat_text", lambda *a, **k: pytest.fail("no call without a scene"))
     assert craft.craft_scene(brief(bg_prompt="")) == ""
+
+
+def test_the_brief_is_a_frozen_moment_written_as_what_is_seen():
+    s = craft.CRAFT_SYSTEM
+    assert "moment" in s and "contrast" in s
+    assert "never flat vector" in s
+    assert "no reasons" in s

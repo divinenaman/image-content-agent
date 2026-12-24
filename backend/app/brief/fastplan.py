@@ -134,12 +134,12 @@ def _design_one(use_case: str, elements: list[dict], refs: list[dict], angle: st
     if concept:  # the idea round chose this concept: build it
         payload["assigned_concept"] = concept
         if (concept.get("recipe") or {}).get("user_reference"):
-            direction = ("Build the assigned_concept: its device, the picture and the type move. Its recipe is the "
+            direction = ("Build the assigned_concept: its device, the picture, its shot (the camera and the moment, carried into bg_prompt) and the type move. Its recipe is the "
                          "user's own style reference: design in its design language and carry it into bg_prompt in "
                          "concrete words (its lighting, camera and focus, composition and crop, colour grade, texture, "
                          "props, setting and mood), applied to this concept and request. Not a replica, the same feel.")
         else:
-            direction = ("Build the assigned_concept: its device, the picture and the type move. Its recipe is a craft "
+            direction = ("Build the assigned_concept: its device, the picture, its shot (the camera and the moment, carried into bg_prompt) and the type move. Its recipe is a craft "
                          "reference (layout, type treatment, colour strategy), not something to copy.")
     else:
         direction = (f'Variants are designed separately, so commit to your own idea; as a nudge away from the obvious, '
@@ -212,12 +212,14 @@ Recipes marked "library_reference": true are the brand's own references an art d
 Recipes marked "user_reference": true come from images the user gave as style references: pitch at least one idea on each of them in its design language (its composition, lighting, camera and focus, colour grade, texture, props, setting and mood, with its device, layout and type treatment), made for this request and brand. Not a replica: a new picture that clearly belongs with the reference. Never copy its words or logos.
 Think first as the brand manager who must sell this, then as the art director who makes it seen. Every idea starts from a selling truth: the one thing the viewer should believe or do (sell) and the real feeling or problem in their life it answers (tension). Then the story, told in ONE frame and read in 2 seconds without the headline: a setup, a turn and a payoff, each visible in the picture. The device is how the picture tells that story: the object that becomes something else (a streak flame that is a calendar, a phone that is a passport), a scale surprise, a before/after split, type that is the picture. A clever picture that sells nothing is not an idea; a topic or a mood is not a story. The picture must be paintable by an image model with no lettering and without the brand's own characters (those are placed on top as real assets).
 Fit the brand's design_voice (expressiveness 1 sober .. 5 expressive), moved by the request: up for bold, launch, festival or celebration; down for corporate, report or formal; an explicit direction from the user wins. Sober ideas win by restraint and precision (one confident visual, generous space); expressive ideas by layered, intricate, unexpected pictures. Every idea promises a crafted image (a specific rendering, light and texture), never a generic stock scene or a pale gradient.
+Before pitching, list in cliches the 6 pictures every brand would post for this request: the first props, scenes and symbols anyone reaches for. They make an ad look like every other ad, so no idea uses one as its hero unless the picture visibly subverts it (the cliche doing something impossible, at a wrong scale, or made of something unexpected).
+Each picture catches ONE moment: someone or something mid-action with a feeling the viewer reads (reaching, falling, melting, bursting, mid-leap), never objects arranged on a surface. Name the shot: where the camera is (worm's-eye, overhead, macro, through or inside an object, extreme wide) and the instant it catches.
 Pitch {pitch} DIFFERENT ideas: brave, instantly readable, on brand, on brief, and as different from each other as possible. A safe "nice scene with the headline on top" is not an idea.
 
-Output ONLY JSON: {{"ideas": [{{"idea": "<one line: the concept>", "sell": "<the one thing the viewer should believe or do>",
+Output ONLY JSON: {{"cliches": ["<an obvious picture for this request>"], "ideas": [{{"idea": "<one line: the concept>", "sell": "<the one thing the viewer should believe or do>",
  "tension": "<the viewer's real feeling or problem it answers>", "story": "<setup, turn, payoff: what the viewer sees happen in the one frame>",
  "device": "<the visual idea that makes it work>",
- "picture": "<what the painted image shows; it carries the concept>", "type_move": "<how the typography works: scale, stack, treatment>",
+ "picture": "<what the painted image shows; it carries the concept>", "shot": "<camera position and the moment it catches>", "type_move": "<how the typography works: scale, stack, treatment>",
  "recipe_id": "<id of the recipe it borrows from, or empty>"}}]}}"""
 
 RECIPES_PATH = Path(__file__).with_name("recipes.json")
@@ -266,10 +268,11 @@ def _pitch_choice(data: dict, ideas: list[dict]) -> list[int]:
     return picked + [i for i in range(len(ideas)) if i not in picked]
 
 
-def _critic_choice(ideas: list[dict], use_case: str, grammar: Grammar, voice: dict, n: int) -> tuple[list[int], dict]:
+def _critic_choice(ideas: list[dict], use_case: str, grammar: Grammar, voice: dict, n: int,
+                   cliches: list[str] | None = None) -> tuple[list[int], dict]:
     """The critic's top n and its scores; ([], {}) when it fails."""
     try:
-        scores = critic.score_ideas(ideas, use_case, grammar, voice)
+        scores = critic.score_ideas(ideas, use_case, grammar, voice, cliches=cliches)
     except Exception as e:  # the critic is a boost, never a blocker
         log.warning("[plan] critic failed: %s", str(e)[:120])
         return [], {}
@@ -321,7 +324,10 @@ def ideate(use_case: str, grammar: Grammar, elements: list[dict], n: int, today:
     if not ideas:
         return []
     progress.report(f"picking the strongest of {len(ideas)} ideas")
-    picked, scores = _critic_choice(ideas, use_case, grammar, voice or {}, n)
+    cliches = [str(c) for c in data.get("cliches") or [] if str(c).strip()][:8]
+    if cliches:
+        log.info("[plan] cliches to get past: %s", cliches)
+    picked, scores = _critic_choice(ideas, use_case, grammar, voice or {}, n, cliches=cliches)
     order = _with_user_refs(picked + [i for i in _pitch_choice(data, ideas) if i not in picked], ideas, user_refs, n)
     by_id = {r.get("id"): r for r in recipes}
     out = [{**ideas[i], "recipe": by_id.get(ideas[i].get("recipe_id")), **({"critic": scores[i]} if i in scores else {})}
