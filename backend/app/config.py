@@ -82,7 +82,7 @@ LLM_BASE = os.getenv("LLM_BASE", "https://grid.ai.juspay.net").rstrip("/")
 LLM_MODEL = os.getenv("LLM_MODEL", "open-fast")  # text + vision
 IMAGE_MODEL = os.getenv("IMAGE_MODEL", "gemini-3.1-pro")  # via litellm chat (fallback)
 
-# Image backend: "fal" | "cloudflare" | "openai" | "litellm"
+# Image backend: "fal" | "cloudflare" | "openai" | "qwen" | "litellm"
 IMAGE_BACKEND = os.getenv("IMAGE_BACKEND", "fal")
 
 # OpenAI GPT image (IMAGE_BACKEND=openai). gpt-image-2.5-flare is the cheapest.
@@ -95,6 +95,15 @@ OPENAI_IMAGE_MODE = os.getenv("OPENAI_IMAGE_MODE", "direct").strip().lower()
 OPENAI_BATCH_WINDOW_S = float(os.getenv("OPENAI_BATCH_WINDOW_S", "3"))
 OPENAI_BATCH_POLL_S = float(os.getenv("OPENAI_BATCH_POLL_S", "15"))
 OPENAI_BATCH_TIMEOUT_S = float(os.getenv("OPENAI_BATCH_TIMEOUT_S", "86400"))
+
+# Qwen image through a local OpenAI-style bridge (IMAGE_BACKEND=qwen). The key
+# falls back to ~/.qwen-bridge/api-key. The bridge draws one image at a time and
+# each takes minutes, so the timeout covers the queue as well.
+QWEN_IMAGE_BASE = os.getenv("QWEN_IMAGE_BASE", "http://127.0.0.1:8787/v1").rstrip("/")
+QWEN_IMAGE_KEY = os.getenv("QWEN_IMAGE_KEY", "")
+QWEN_IMAGE_TIMEOUT_S = float(os.getenv("QWEN_IMAGE_TIMEOUT_S", "1800"))
+# share of the height cut from the bottom to drop Qwen's mark (0 keeps it)
+QWEN_WATERMARK_CROP = float(os.getenv("QWEN_WATERMARK_CROP", "0.08"))
 
 # fal.ai (queue API) — edit model paints the background from the wireframe
 FAL_KEY = os.getenv("FAL_KEY", "")
@@ -114,6 +123,7 @@ IMAGE_RES = os.getenv("IMAGE_RES", "1k").lower()
 # Seedream (fal) keeps the art reference until it is tested with the full one.
 _IMAGE_PROFILES = {
     "cloudflare": {"trajectories": ["bg"], "reference": "none"},
+    "qwen": {"trajectories": ["bg"], "reference": "none"},
     "openai": {"trajectories": ["layout", "bg"], "reference": "full"},
     "fal": {"trajectories": ["layout", "bg"], "reference": "art"},
 }
@@ -128,6 +138,7 @@ def image_model_label() -> str:
         "fal": FAL_IMAGE_MODEL,
         "cloudflare": CF_IMAGE_MODEL,
         "openai": f"{OPENAI_IMAGE_MODEL} ({OPENAI_IMAGE_MODE})",
+        "qwen": "qwen-image (bridge)",
     }.get(IMAGE_BACKEND, IMAGE_MODEL)
 
 

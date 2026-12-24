@@ -10,12 +10,14 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from types import SimpleNamespace
 
+from PIL import Image, ImageDraw
+
 from . import config, llm, store
 from .brief.contact import build_contact_sheet
 from .brief.fastplan import plan_cohorts_llm
 from .compose.fill import fill_background
 from .fidelity.manifest import build_manifest
-from .layout.canvas import render_composite, render_layout
+from .layout.canvas import _brief_size, _field_fill, _rect_px, render_composite, render_layout
 from .ingest.pipeline import run_ingest
 from .models import Brief, Cohort, EditDraft, Job, TrailItem, Variant
 
@@ -431,17 +433,7 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
             pass  # background-first: the scene is already on disk
         except Exception as e:
             variant.fill_error = str(e)[:500]
-            _log(job, f"{vid}: fill failed ({str(e)[:80]}) — flat field fallback")
-            from .layout.canvas import _brief_size, _field_fill, _rect_px
-            from PIL import Image, ImageDraw
-
-            W, H = _brief_size(brief)
-            im = Image.new("RGB", (W, H), (255, 255, 255))
-            d = ImageDraw.Draw(im)
-            for f in brief.bg_fields or []:
-                x, y, w, h = _rect_px(f.rect, W, H)
-                d.rectangle([x, y, x + w, y + h], fill=_field_fill(f))
-            im.save(bg)
+            _flat_field_fallback(job, vid, brief, bg, e)
 
         # ── the logo in the colourway that reads on the painting (a brand rule),
         #    then the readability pass (ink, colourway, small moves, outlines) ──
@@ -607,6 +599,23 @@ def ensure_finalized(brand_id: str, job_id: str) -> None:
 def run_full(brand_id: str, use_case: str, ratio: str = "1:1", folder: str = "") -> Job:
     job = create_job(brand_id, use_case, ratio, folder=folder)
     return run_job(job.id, brand_id, ratio)
+
+
+def _flat_field_fallback(job: Job, vid: str, brief: Brief, bg: Path, err: Exception) -> None:
+    """Every painter failed. A plan with colour fields ships them as a flat
+    fill; with none there is nothing to ship but a blank canvas, so the
+    variant fails with the painter's error."""
+    if not brief.bg_fields:
+        _log(job, f"{vid}: fill failed ({str(err)[:80]}) — no colour fields to fall back on")
+        raise RuntimeError(f"no painting: every painter failed ({str(err)[:200]})") from err
+    _log(job, f"{vid}: fill failed ({str(err)[:80]}) — flat field fallback")
+    W, H = _brief_size(brief)
+    im = Image.new("RGB", (W, H), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    for f in brief.bg_fields:
+        x, y, w, h = _rect_px(f.rect, W, H)
+        d.rectangle([x, y, x + w, y + h], fill=_field_fill(f))
+    im.save(bg)
 
 
 def _paint_scene_and_place(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, contact: str) -> str:

@@ -1011,6 +1011,10 @@ def generate_image(
         from . import openai_image
 
         return openai_image.generate(prompt, size=size, refs=safe_refs, quality=quality, background=background)
+    if be == "qwen":
+        from . import qwen_image
+
+        return qwen_image.generate(prompt, size=size)
     if be == "cloudflare" and _use_cf():
         from . import cf_image
 
@@ -1044,6 +1048,10 @@ def edit_image(
         from . import openai_image
 
         return openai_image.edit(prompt, src, size=size, mask_path=mask_path, quality=quality, background=background)
+    if be == "qwen":
+        from . import qwen_image
+
+        return qwen_image.edit(prompt, src, size=size)
     if be == "cloudflare" and _use_cf():
         from . import cf_image
 
