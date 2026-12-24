@@ -52,14 +52,17 @@ def _no_real_image_calls(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_fallback_providers(monkeypatch):
-    """The Google and Cloudflare credentials in .env must never be used by a
-    test: text and vision fall back to them when the primary fails, so a test
-    that wants a fallback sets the credentials itself and mocks the calls."""
-    from app import config
+    """The Google, Cloudflare and Qwen bridge credentials (.env, the bridge's
+    key file) must never be used by a test: text and vision fall back to them
+    when the primary fails, so a test that wants a fallback sets the
+    credentials itself and mocks the calls."""
+    from app import config, qwen_bridge
 
     monkeypatch.setattr(config, "GEMINI_KEY", "")
     monkeypatch.setattr(config, "CLOUDFLARE_ACCOUNT_ID", "")
     monkeypatch.setattr(config, "CLOUDFLARE_API_TOKEN", "")
+    monkeypatch.setattr(qwen_bridge, "KEY", "")
+    monkeypatch.setattr(qwen_bridge, "KEY_FILE", qwen_bridge.Path("/nonexistent/qwen-bridge-key"))
 
 
 def pytest_configure(config):

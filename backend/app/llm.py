@@ -21,7 +21,7 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from . import config
+from . import config, qwen_bridge
 from .imutil import ensure_raster
 from .logs import timed
 
@@ -405,6 +405,7 @@ def _has(provider: str) -> bool:
         "gemini": bool(config.GEMINI_KEY),
         "cloudflare": _use_cf(),
         "litellm": bool(config.LITELLM_KEY),
+        "qwen": qwen_bridge.available(),
     }.get(provider, False)
 
 
@@ -423,6 +424,9 @@ def _ask(provider: str, role: str, system: str, user, model: str, json_mode: boo
         return _gemini_ask(system, user, json_mode=json_mode, vision=vision, temperature=temperature)
     if provider == "cloudflare":
         return _cf_ask(system, user, json_mode=json_mode, vision=vision)
+    if provider == "qwen":
+        with timed(log, f"{role} call (qwen bridge)"):
+            return qwen_bridge.ask(system, user, json_mode=json_mode)
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
     kwargs = dict(messages=msgs, temperature=temperature, timeout=timeout, max_tokens=8192)
     if json_mode:
@@ -1012,9 +1016,7 @@ def generate_image(
 
         return openai_image.generate(prompt, size=size, refs=safe_refs, quality=quality, background=background)
     if be == "qwen":
-        from . import qwen_image
-
-        return qwen_image.generate(prompt, size=size)
+        return qwen_bridge.generate(prompt, size=size, refs=safe_refs)
     if be == "cloudflare" and _use_cf():
         from . import cf_image
 
@@ -1049,9 +1051,7 @@ def edit_image(
 
         return openai_image.edit(prompt, src, size=size, mask_path=mask_path, quality=quality, background=background)
     if be == "qwen":
-        from . import qwen_image
-
-        return qwen_image.edit(prompt, src, size=size)
+        return qwen_bridge.edit(prompt, src, size=size)
     if be == "cloudflare" and _use_cf():
         from . import cf_image
 

@@ -96,14 +96,7 @@ OPENAI_BATCH_WINDOW_S = float(os.getenv("OPENAI_BATCH_WINDOW_S", "3"))
 OPENAI_BATCH_POLL_S = float(os.getenv("OPENAI_BATCH_POLL_S", "15"))
 OPENAI_BATCH_TIMEOUT_S = float(os.getenv("OPENAI_BATCH_TIMEOUT_S", "86400"))
 
-# Qwen image through a local OpenAI-style bridge (IMAGE_BACKEND=qwen). The key
-# falls back to ~/.qwen-bridge/api-key. The bridge draws one image at a time and
-# each takes minutes, so the timeout covers the queue as well.
-QWEN_IMAGE_BASE = os.getenv("QWEN_IMAGE_BASE", "http://127.0.0.1:8787/v1").rstrip("/")
-QWEN_IMAGE_KEY = os.getenv("QWEN_IMAGE_KEY", "")
-QWEN_IMAGE_TIMEOUT_S = float(os.getenv("QWEN_IMAGE_TIMEOUT_S", "1800"))
-# share of the height cut from the bottom to drop Qwen's mark (0 keeps it)
-QWEN_WATERMARK_CROP = float(os.getenv("QWEN_WATERMARK_CROP", "0.08"))
+# qwen: a local bridge, configured in qwen_bridge.py (QWEN_BRIDGE_*)
 
 # fal.ai (queue API) — edit model paints the background from the wireframe
 FAL_KEY = os.getenv("FAL_KEY", "")
