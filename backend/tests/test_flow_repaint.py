@@ -70,9 +70,9 @@ def test_a_flagged_variant_is_repainted_background_first_with_no_reference(monke
         seen["prompt"], seen["refs"] = prompt, ref_paths
         return png_bytes()
 
-    def review(bg, b, cat, workdir, vid, trajectory, render, sheet=None, rounds=None, **kw):
-        seen["rounds"], seen["trajectory"] = rounds, trajectory
-        out = refine.ReviewNotes(["refine round 1: approved"])
+    def review(bg, b, cat, workdir, vid, render, rounds=None, **kw):
+        seen["rounds"], seen["trajectory"] = rounds, b.trajectory
+        out = refine.ReviewNotes(["rubric round 1: every check passed"])
         out.flags = {"lettering": False, "artefacts": False}
         return out
 
@@ -85,7 +85,8 @@ def test_a_flagged_variant_is_repainted_background_first_with_no_reference(monke
     monkeypatch.setattr(flow, "_settle_layout", lambda b, bid, known_fails=None: [])
     monkeypatch.setattr(backing, "fit_logo_colorway", lambda *a: [])
     monkeypatch.setattr(flow, "_readability_fn", lambda: None)
-    monkeypatch.setattr(refine, "refine", review)
+    monkeypatch.setattr(refine, "refine", lambda *a, **k: (_ for _ in ()).throw(AssertionError("rubric judge")))
+    monkeypatch.setattr(flow, "rubric_review", review)  # the repaint is background-first: the rubric reviews it
     job = Job(id="j", brand_id="b", use_case="x")
     b = brief()
     variant = Variant(id="j_v1", trajectory="layout", fill_error="old")

@@ -264,6 +264,9 @@ def image_profile() -> dict:
 MAX_ASSET_REFS = int(os.getenv("MAX_ASSET_REFS", "2"))
 ASSETS_PER_COMPOSITION = int(os.getenv("ASSETS_PER_COMPOSITION", "4"))  # fixed asset count per design
 MAX_JUDGE_ROUNDS = int(os.getenv("MAX_JUDGE_ROUNDS", "2"))
+# background-first layout review: "rubric" (yes/no checks, the model picks fixes from a menu)
+# or "holistic" (one judge answer with free x/y fixes, layout/refine.py)
+LAYOUT_JUDGE = os.getenv("LAYOUT_JUDGE", "rubric")
 IMAGE_QUALITY = os.getenv("IMAGE_QUALITY", "low")
 VARIANTS = 4
 BRAND_FONT = os.getenv("BRAND_FONT", "Figtree")

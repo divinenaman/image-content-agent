@@ -19,6 +19,7 @@ from .brief.fastplan import plan_cohorts_llm
 from .compose.fill import fill_background
 from .fidelity.manifest import build_manifest
 from .layout.canvas import _brief_size, _field_fill, _rect_px, render_composite, render_layout
+from .layout.rubric_fix import rubric_review
 from .ingest.pipeline import run_ingest
 from .models import Brief, Cohort, EditDraft, Job, TrailItem, Variant
 
@@ -736,12 +737,15 @@ def _review(ctx, vid: str, bg: str, brief: Brief, contact: str, rounds: int | No
     """The vision review (placement + readability); its painting flags."""
     from .layout.refine import refine
 
+    draw = lambda b, br, out: render_composite(b, br, out, brand_id=ctx.bid)  # noqa: E731
     try:
-        notes = refine(
-            bg, brief, store.load_catalog(ctx.bid), ctx.jdir, vid, brief.trajectory or "layout",
-            render=lambda b, br, out: render_composite(b, br, out, brand_id=ctx.bid),
-            sheet=contact, rounds=rounds,
-        )
+        if brief.trajectory == "bg" and config.LAYOUT_JUDGE == "rubric":
+            notes = rubric_review(bg, brief, store.load_catalog(ctx.bid), ctx.jdir, vid, render=draw, rounds=rounds)
+        else:
+            notes = refine(
+                bg, brief, store.load_catalog(ctx.bid), ctx.jdir, vid, brief.trajectory or "layout",
+                render=draw, sheet=contact, rounds=rounds,
+            )
     except Exception as e:  # the placement as it stands is still usable
         _log(ctx.job, f"{vid}: placement review skipped ({str(e)[:60]})")
         return {}
