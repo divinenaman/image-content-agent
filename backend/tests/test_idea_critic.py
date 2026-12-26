@@ -95,3 +95,18 @@ def test_the_pitch_names_the_cliches_and_the_critic_scores_against_them(monkeypa
     assert "cliches" in pitch_system and "shot" in pitch_system
     assert critic_payload["cliches"] == cliches
     assert "cliches" in critic_system
+
+
+def test_the_critic_knows_the_brands_placeable_art_and_caps_a_character_it_lacks(monkeypatch):
+    """A picture built on the brand's character needs that character as a real
+    asset: the painter may not draw it, so without one the idea cannot be made."""
+    monkeypatch.setattr(fastplan, "recipes_for", lambda *a, **k: [])
+    replies = [json.dumps({"cliches": [], "ideas": IDEAS}),
+               json.dumps({"scores": [score(0, 9), score(1, 2), score(2, 3), score(3, 4)]})]
+    seen = []
+    monkeypatch.setattr(llm, "chat_text", lambda s, u, **k: seen.append((s, json.loads(u))) or replies.pop(0))
+    elements = [{"id": "flame", "name": "streak flame", "kind": "single"}, {"id": "wm", "name": "wordmark", "kind": "logo"}]
+    fastplan.ideate("poster", Grammar(), elements, 2, "2026-12-14")
+    critic_system, payload = seen[1]
+    assert payload["brand_assets"] == ["streak flame (single)", "wordmark (logo)"]
+    assert "brand_assets" in critic_system and "character" in critic_system

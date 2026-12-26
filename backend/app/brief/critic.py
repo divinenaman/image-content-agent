@@ -25,7 +25,7 @@ CRITIC_SYSTEM = """You are an exacting executive creative director judging pitch
 - originality: a real visual twist (an object doing double duty, a scale surprise, type as picture), not the obvious first thought; an idea whose hero is one of the request's cliches (listed in cliches) scores at most 3 unless the picture visibly subverts it, and objects arranged on a surface with nothing happening score at most 4
 - brand_fit: it feels like THIS brand: its design_voice (expressiveness level, signature devices, rendering, what it never does), palette and art style; the rendering may go beyond the art style (richer material, depth and light) while the ad stays recognisably this brand
 - request_fit: it answers the request exactly: its facts, occasion, audience and any explicit direction from the user
-- paintability: an image model can paint the picture convincingly with no lettering, numbers or the brand's own characters; a picture that only works with words in it (labelled chips or tags, signs, speech bubbles that say something) scores at most 3, and so does one whose hero must sit where the copy goes
+- paintability: an image model can paint the picture convincingly with no lettering, numbers or the brand's own characters; a picture that only works with words in it (labelled chips or tags, signs, speech bubbles that say something) scores at most 3, and so does one whose hero must sit where the copy goes. The painter never draws the brand's characters: a picture that needs the brand's character or mascot (seen, worn, acting) scores at most 3 unless that character is one of brand_assets, the art that is placed for real
 - visual_craft: it promises a crafted, deliberate image (layered composition, a specific rendering, light, texture), never generic stock or a pale gradient
 Be strict and use the whole scale. One short line of reason per idea.
 
@@ -53,10 +53,12 @@ def clamp_scores(rows, n_ideas: int) -> dict[int, dict]:
 
 
 def score_ideas(ideas: list[dict], use_case: str, grammar: Grammar, voice: dict,
-                cliches: list[str] | None = None) -> dict[int, dict]:
-    """One low-temperature call over every idea; {} when nothing usable comes back."""
+                cliches: list[str] | None = None, brand_assets: list[str] | None = None) -> dict[int, dict]:
+    """One low-temperature call over every idea; {} when nothing usable comes back.
+    brand_assets: the brand art that can be placed ("name (kind)")."""
     payload = {"request": use_case, "brand": grammar.brand, "palette": grammar.palette or [],
                "art_style": grammar.art_style, "design_voice": voice or {}, "cliches": cliches or [],
+               "brand_assets": brand_assets or [],
                "ideas": [{"index": i, **{k: v for k, v in idea.items() if k != "recipe"}} for i, idea in enumerate(ideas)]}
     raw = llm.chat_text(CRITIC_SYSTEM, json.dumps(payload, ensure_ascii=False), model="pro", json_mode=True,
                         temperature=CRITIC_TEMPERATURE)

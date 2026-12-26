@@ -270,10 +270,11 @@ def _pitch_choice(data: dict, ideas: list[dict]) -> list[int]:
 
 
 def _critic_choice(ideas: list[dict], use_case: str, grammar: Grammar, voice: dict, n: int,
-                   cliches: list[str] | None = None) -> tuple[list[int], dict]:
+                   cliches: list[str] | None = None, elements: list[dict] | None = None) -> tuple[list[int], dict]:
     """The critic's top n and its scores; ([], {}) when it fails."""
+    assets = [f"{e.get('name')} ({e.get('kind')})" for e in elements or [] if e.get("name")]
     try:
-        scores = critic.score_ideas(ideas, use_case, grammar, voice, cliches=cliches)
+        scores = critic.score_ideas(ideas, use_case, grammar, voice, cliches=cliches, brand_assets=assets)
     except Exception as e:  # the critic is a boost, never a blocker
         log.warning("[plan] critic failed: %s", str(e)[:120])
         return [], {}
@@ -328,7 +329,7 @@ def ideate(use_case: str, grammar: Grammar, elements: list[dict], n: int, today:
     cliches = [str(c) for c in data.get("cliches") or [] if str(c).strip()][:8]
     if cliches:
         log.info("[plan] cliches to get past: %s", cliches)
-    picked, scores = _critic_choice(ideas, use_case, grammar, voice or {}, n, cliches=cliches)
+    picked, scores = _critic_choice(ideas, use_case, grammar, voice or {}, n, cliches=cliches, elements=elements)
     order = _with_user_refs(picked + [i for i in _pitch_choice(data, ideas) if i not in picked], ideas, user_refs, n)
     by_id = {r.get("id"): r for r in recipes}
     out = [{**ideas[i], "recipe": by_id.get(ideas[i].get("recipe_id")), **({"critic": scores[i]} if i in scores else {})}
