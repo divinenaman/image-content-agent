@@ -33,22 +33,17 @@ def render(bg, b, out):
     Image.open(bg).save(out)
 
 
-def test_art_gets_moves_smaller_drop_and_keep_while_copy_never_shrinks_or_drops(tmp_path):
+def test_art_gets_moves_smaller_and_keep_while_copy_never_shrinks_and_nothing_is_dropped(tmp_path):
     busy = np.zeros((64, 64))
     b = brief()
     boxes = rubric.numbered(b.placements)
     art = rubric_fix.unit_options(2, *boxes[2], ["floats"], [], busy)
-    assert {o.action for o in art} == {"move", "scale", "drop", "keep"}
+    assert {o.action for o in art} == {"move", "scale", "keep"}
     assert all(abs(o.rect[0] - 0.6) + abs(o.rect[1] - 0.6) >= rubric_fix.NEAR for o in art if o.action == "move")
     copy = rubric_fix.unit_options(1, *boxes[1], ["covers_subject"], [], busy)
     assert {o.action for o in copy} == {"move", "keep"}
     unreadable = rubric_fix.unit_options(1, *boxes[1], ["low_contrast"], [], busy)
     assert "ink" in {o.action for o in unreadable}
-
-
-def test_a_crowded_ad_gets_a_menu_over_the_art_and_the_logo():
-    ids = [o.id for o in rubric_fix.ad_options(rubric.numbered(brief().placements))]
-    assert ids == ["smaller 2", "drop 2", "smaller 3", "keep"]
 
 
 def test_an_answer_that_names_no_option_keeps_the_unit(monkeypatch, tmp_path):
@@ -57,12 +52,12 @@ def test_an_answer_that_names_no_option_keeps_the_unit(monkeypatch, tmp_path):
     boxes = rubric.numbered(b.placements)
     opts = rubric_fix.unit_options(2, *boxes[2], ["floats"], [], np.zeros((64, 64)))
     monkeypatch.setattr(llm, "chat_vision", lambda *a, **k: json.dumps({"choice": "Z"}))
-    assert rubric_fix.choose(bg, "2", ["floats"], opts, boxes, {}).action == "keep"
-    monkeypatch.setattr(llm, "chat_vision", lambda *a, **k: json.dumps({"choice": "Drop"}))
-    assert rubric_fix.choose(bg, "2", ["floats"], opts, boxes, {}).action == "drop"
+    assert rubric_fix.choose(bg, 2, ["floats"], opts, boxes, {}).action == "keep"
+    monkeypatch.setattr(llm, "chat_vision", lambda *a, **k: json.dumps({"choice": "Smaller"}))
+    assert rubric_fix.choose(bg, 2, ["floats"], opts, boxes, {}).action == "scale"
 
 
-def test_apply_moves_shrinks_drops_and_recolours(tmp_path):
+def test_apply_moves_shrinks_and_recolours(tmp_path):
     bg = painting(tmp_path)
     b = brief()
     boxes = rubric.numbered(b.placements)
@@ -72,9 +67,7 @@ def test_apply_moves_shrinks_drops_and_recolours(tmp_path):
     assert b.placements[2].rect[2] == pytest.approx(0.2 * rubric_fix.SMALLER)
     rubric_fix.apply(b, bg, boxes, rubric_fix.Option("ink", "i", "ink", 1))
     assert b.placements[0].style["color"] == "#000000"  # the brand green does not read on light paint
-    rubric_fix.apply(b, bg, boxes, rubric_fix.Option("drop", "d", "drop", 2))
-    assert [p.role for p in b.placements] == ["headline", "logo"]
-    assert rubric_fix.apply(b, bg, boxes, rubric_fix.Option("drop", "d", "drop", 2)) == ""  # already gone
+    assert rubric_fix.apply(b, bg, boxes, rubric_fix.Option("keep", "k", "keep")) == ""
 
 
 def _judge(monkeypatch, verdicts, choice):
@@ -86,11 +79,11 @@ def _judge(monkeypatch, verdicts, choice):
 def test_a_round_that_lowers_the_failures_is_kept(monkeypatch, tmp_path):
     bg = painting(tmp_path)
     b = brief()
-    _judge(monkeypatch, [{"2.covers_subject": True, "lettering": True}, {"2.covers_subject": False}], "drop")
+    _judge(monkeypatch, [{"2.covers_person": True, "lettering": True}, {"2.covers_person": False}], "A")
     notes = rubric_fix.rubric_review(bg, b, [], tmp_path, "v1", render, rounds=2)
-    assert [p.role for p in b.placements] == ["headline", "logo"]
+    assert b.placements[1].rect != [0.6, 0.6, 0.2, 0.2] and len(b.placements) == 3
     assert notes.flags == {"lettering": True, "artefacts": False}
-    assert any("hero" not in n and "art1" in n and "out of the ad" in n for n in notes)
+    assert any("art1" in n and "move it to box A" in n for n in notes)
     assert any("every check passed" in n for n in notes)
 
 
@@ -98,7 +91,7 @@ def test_a_round_that_does_not_help_is_reverted(monkeypatch, tmp_path):
     bg = painting(tmp_path)
     b = brief()
     before = [list(p.rect) for p in b.placements]
-    _judge(monkeypatch, [{"2.floats": True}, {"2.floats": False, "1.overlaps": True}], "drop")
+    _judge(monkeypatch, [{"2.floats": True}, {"2.floats": False, "1.overlaps": True}], "A")
     notes = rubric_fix.rubric_review(bg, b, [], tmp_path, "v1", render, rounds=2)
     assert [list(p.rect) for p in b.placements] == before and len(b.placements) == 3
     assert any("reverted" in n for n in notes)

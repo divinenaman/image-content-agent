@@ -43,24 +43,21 @@ class Question:
 
 
 UNIT_QUESTIONS = (
-    Question("covers_subject", ("copy", "art", "logo"),
+    Question("covers_subject", ("copy", "logo"),
              "Does box {n} cover any part of a face, a head, a person, an animal or the main subject "
              "the picture is about?", "yes"),
+    # art usually stands on the subject's own stage: only a person under it is a fault
+    Question("covers_person", ("art",),
+             "Does box {n} hide any part of a face, a head, a hand or a person's body?", "yes"),
     Question("floats", ("art",),
              "Does the object in box {n} hang in the air with nothing in the scene under it, behind it "
              "or holding it?", "yes"),
-    Question("belongs", ("art",),
-             "Could the object in box {n} really be part of this scene's world and what happens there?", "no"),
     Question("reads", ("copy",),
              "Can every word inside box {n} be read at a glance, standing out clearly from the paint "
              "behind it?", "no"),
     Question("logo_clear", ("logo",),
              "Is the logo in box {n} easy to see, standing apart from painted things of a similar "
              "colour?", "no"),
-)
-AD_QUESTIONS = (
-    Question("crowded", (), "Do the boxes crowd the picture so that its main subject no longer stands "
-                            "out as the star?", "yes"),
 )
 PAINT_QUESTIONS = (
     Question("lettering", (), "Does the second image (the painting alone) show any letters, numbers, "
@@ -89,10 +86,10 @@ def numbered(placements: list[Placement]) -> dict[int, tuple[str, list[Placement
 
 
 def questions_for(boxes: dict[int, tuple[str, list[Placement]]]) -> dict[str, Question]:
-    """Question id -> question: "<box>.<key>" per unit, the key alone for the ad and the painting."""
+    """Question id -> question: "<box>.<key>" per unit, the key alone for the painting."""
     out = {f"{n}.{q.key}": q for n, (uid, _) in boxes.items() for q in UNIT_QUESTIONS
            if kind_of(uid) in q.applies}
-    out.update({q.key: q for q in AD_QUESTIONS + PAINT_QUESTIONS})
+    out.update({q.key: q for q in PAINT_QUESTIONS})
     return out
 
 
@@ -177,12 +174,13 @@ def layout_failures(verdict: dict[str, bool]) -> list[str]:
     return sorted(k for k, v in verdict.items() if v and k not in PAINT_FLAGS)
 
 
-def by_box(failed: list[str]) -> dict[str, list[str]]:
-    """"2.floats" -> {"2": ["floats"]}; an ad-level check sits under "ad"."""
-    out: dict[str, list[str]] = {}
+def by_box(failed: list[str]) -> dict[int, list[str]]:
+    """"2.floats" -> {2: ["floats"]}."""
+    out: dict[int, list[str]] = {}
     for k in failed:
-        box, _, key = k.rpartition(".")
-        out.setdefault(box or "ad", []).append(key)
+        box, _, key = k.partition(".")
+        if box.isdigit():
+            out.setdefault(int(box), []).append(key)
     return out
 
 

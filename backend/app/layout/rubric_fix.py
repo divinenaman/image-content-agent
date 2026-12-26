@@ -2,10 +2,10 @@
 
 For each box with failed checks code builds the menu of fixes it can apply
 exactly: move to one of a few calm spots it computes (shown as lettered
-boxes), one step smaller (art, logo), drop (art only), recolour the copy to
-the ink that reads best on its paint, or keep. The model sees the ad, the
-problems and the menu, and picks one. A crowded ad gets a menu over the art
-and the logo.
+boxes), one step smaller (art, logo), recolour the copy to the ink that reads
+best on its paint, or keep. The model sees the ad, the problems and the menu,
+and picks one. Nothing is dropped or added here: which pieces the ad holds is
+the planner's call (its picture).
 
 After a round of fixes the ad is rendered and checked again; the round is
 kept only when fewer checks fail, otherwise every placement goes back to how
@@ -34,14 +34,13 @@ SMALLER = 0.8
 
 PROBLEMS = {
     "covers_subject": "it covers a face, a person or the main subject",
+    "covers_person": "it hides part of a face, a head, a hand or a person's body",
     "floats": "it floats with nothing in the scene holding it",
-    "belongs": "it does not belong in the scene's world",
     "reads": "its words do not read at a glance",
     "logo_clear": "the logo is hard to see against the paint",
     "overlaps": "it overlaps another piece (measured)",
     "off_canvas": "it runs past the canvas edge (measured)",
     "low_contrast": "its text has low contrast on the paint under it (measured)",
-    "crowded": "the pieces crowd the picture, so its main subject no longer stands out",
 }
 
 FIX_SYSTEM = """You are a senior art director fixing a social ad. The first image is the ad with the
@@ -57,14 +56,9 @@ Return JSON only: {"choice": "<option id>", "why": "<short>"}"""
 class Option:
     id: str
     label: str
-    action: str  # move, scale, drop, ink, keep
+    action: str  # move, scale, ink, keep
     box: int = 0
     rect: list[float] = field(default_factory=list)
-
-
-def _alive(boxes: dict, placements: list[Placement]) -> dict:
-    here = {id(p) for p in placements}
-    return {n: (uid, u) for n, (uid, u) in boxes.items() if all(id(p) in here for p in u)}
 
 
 def _what(uid: str, unit: list[Placement], cat: dict) -> str:
@@ -81,42 +75,23 @@ def unit_options(n: int, uid: str, unit: list[Placement], problems: list[str], o
     kind = kind_of(uid)
     if kind != "copy":
         opts.append(Option("smaller", "make it one step smaller, centred where it is", "scale", n))
-    if kind == "art":
-        opts.append(Option("drop", "take it out of the ad", "drop", n))
     if kind == "copy" and {"reads", "low_contrast"} & set(problems):
         opts.append(Option("ink", "recolour its text to the ink that reads best on the paint under it", "ink", n))
     return opts + [Option("keep", "leave it as it is", "keep")]
 
 
-def ad_options(boxes: dict) -> list[Option]:
-    """The fixes for a crowded ad: smaller art or logo, or an art piece dropped."""
-    opts = []
-    for n, (uid, _) in boxes.items():
-        if kind_of(uid) == "copy":
-            continue
-        opts.append(Option(f"smaller {n}", f"make box {n} one step smaller", "scale", n))
-        if kind_of(uid) == "art":
-            opts.append(Option(f"drop {n}", f"take box {n} out of the ad", "drop", n))
-    return opts + [Option("keep", "leave the ad as it is", "keep")]
-
-
-def choose(preview: str, target: str, problems: list[str], opts: list[Option], boxes: dict, cat: dict) -> Option:
+def choose(preview: str, n: int, problems: list[str], opts: list[Option], boxes: dict, cat: dict) -> Option:
     """The model's pick; "keep" when the answer names no option."""
-    if target == "ad":
-        drawn = {n: _bounds(u) for n, (_, u) in boxes.items()}
-        head = "The whole ad (every piece is in a numbered box)."
-    else:
-        uid, unit = boxes[int(target)]
-        drawn = {int(target): _bounds(unit), **{o.id: o.rect for o in opts if o.action == "move"}}
-        head = f"Box {target} holds {_what(uid, unit, cat)}."
-    text = (f"{head}\nProblems: {'; '.join(PROBLEMS.get(p, p) for p in problems)}.\nOptions:\n"
+    uid, unit = boxes[n]
+    drawn = {n: _bounds(unit), **{o.id: o.rect for o in opts if o.action == "move"}}
+    text = (f"Box {n} holds {_what(uid, unit, cat)}.\nProblems: {'; '.join(PROBLEMS.get(p, p) for p in problems)}.\nOptions:\n"
             + "\n".join(f"- {o.id}: {o.label}" for o in opts))
-    parts = [{"type": "text", "text": text}, llm.img_part(marked(preview, drawn, suffix=f"fix_{target}"))]
+    parts = [{"type": "text", "text": text}, llm.img_part(marked(preview, drawn, suffix=f"fix_{n}"))]
     by_id = {o.id.lower(): o for o in opts}
     try:
         reply = llm.parse_json_reply(llm.chat_vision(FIX_SYSTEM, parts, json_mode=True, attempts=2))
     except Exception as e:  # noqa: BLE001 - provider errors vary; no answer keeps the unit as it is
-        log.warning("rubric fix for %s unanswered (%s)", target, str(e)[:80])
+        log.warning("rubric fix for box %d unanswered (%s)", n, str(e)[:80])
         return by_id["keep"]
     return by_id.get(str(reply.get("choice") or "").strip().lower(), by_id["keep"])
 
@@ -130,7 +105,7 @@ def _move(unit: list[Placement], nx: float, ny: float, scale: float = 1.0) -> No
 
 def apply(brief: Brief, bg_path: str, boxes: dict, opt: Option) -> str:
     """Apply one picked option to the brief's placements; a note for the job log ("" for keep)."""
-    if opt.action == "keep" or opt.box not in _alive(boxes, brief.placements):
+    if opt.action == "keep":
         return ""
     uid, unit = boxes[opt.box]
     if opt.action == "move":
@@ -141,9 +116,6 @@ def apply(brief: Brief, bg_path: str, boxes: dict, opt: Option) -> str:
         nx = min(max(x + (w - nw) / 2, MARGIN), 1 - MARGIN - nw)
         ny = min(max(y + (h - nh) / 2, MARGIN), 1 - MARGIN - nh)
         _move(unit, nx, ny, SMALLER)
-    elif opt.action == "drop":
-        gone = {id(p) for p in unit}
-        brief.placements = [p for p in brief.placements if id(p) not in gone]
     elif opt.action == "ink":
         for p in unit:
             if p.kind == "text":
@@ -153,24 +125,19 @@ def apply(brief: Brief, bg_path: str, boxes: dict, opt: Option) -> str:
 
 
 def fix_round(bg_path: str, brief: Brief, preview: str, failed: list[str], cat: dict) -> list[str]:
-    """One fix per failing box (the crowded ad last), each picked by the model."""
+    """One fix per failing box, each picked by the model from its menu."""
     busy = busyness(bg_path)
     boxes = numbered(brief.placements)
     notes = []
-    for target, problems in sorted(by_box(failed).items(), key=lambda t: (t[0] == "ad", t[0])):
-        live = _alive(boxes, brief.placements)
-        if target == "ad":
-            opts = ad_options(live)
-        elif int(target) in live:
-            n = int(target)
-            uid, unit = live[n]
-            others = [_bounds(u) for m, (_, u) in live.items() if m != n]
-            opts = unit_options(n, uid, unit, problems, others, busy)
-        else:
+    for n, problems in sorted(by_box(failed).items()):
+        if n not in boxes:
             continue
+        uid, unit = boxes[n]
+        others = [_bounds(u) for m, (_, u) in boxes.items() if m != n]  # current spots: earlier fixes count
+        opts = unit_options(n, uid, unit, problems, others, busy)
         if len(opts) < 2:
             continue
-        note = apply(brief, bg_path, boxes, choose(preview, target, problems, opts, live, cat))
+        note = apply(brief, bg_path, boxes, choose(preview, n, problems, opts, boxes, cat))
         if note:
             notes.append(note)
     return notes

@@ -31,18 +31,20 @@ def painting(tmp_path, tone=230):
 def test_each_box_is_asked_only_the_questions_for_its_kind():
     qs = rubric.questions_for(rubric.numbered(brief().placements))
     assert {"1.covers_subject", "1.reads"} <= set(qs) and "1.floats" not in qs  # 1 = the copy column
-    assert {"2.covers_subject", "2.floats", "2.belongs"} <= set(qs) and "2.reads" not in qs  # 2 = art
+    assert {"2.covers_person", "2.floats"} <= set(qs) and "2.reads" not in qs  # 2 = art, on its own stage
+    assert "2.covers_subject" not in qs
     assert "3.logo_clear" in qs and "3.floats" not in qs  # 3 = the logo
-    assert {"crowded", "lettering", "artefacts"} <= set(qs)
+    assert {"lettering", "artefacts"} <= set(qs) and "crowded" not in qs  # piece count is the planner's
 
 
 def test_no_question_asks_about_left_or_right():
-    for q in rubric.UNIT_QUESTIONS + rubric.AD_QUESTIONS + rubric.PAINT_QUESTIONS:
+    for q in rubric.UNIT_QUESTIONS + rubric.PAINT_QUESTIONS:
         assert " left" not in q.text and " right" not in q.text
 
 
 def test_the_majority_answer_decides_and_a_tie_passes():
-    qs = {"2.floats": rubric.UNIT_QUESTIONS[1], "1.reads": rubric.UNIT_QUESTIONS[3]}
+    q = {x.key: x for x in rubric.UNIT_QUESTIONS}
+    qs = {"2.floats": q["floats"], "1.reads": q["reads"]}
     votes = [{"2.floats": "yes", "1.reads": "no"}, {"2.floats": "Yes", "1.reads": "yes"},
              {"2.floats": "no", "1.reads": "maybe"}]
     assert rubric.tally(votes, qs) == {"2.floats": True, "1.reads": False}  # reads: 1 no vs 1 yes
@@ -95,9 +97,9 @@ def test_measured_facts_flag_overlap_the_edge_and_low_contrast(tmp_path):
 
 
 def test_layout_failures_leave_the_paintings_own_flags_out():
-    verdict = {"2.floats": True, "1.reads": False, "lettering": True, "crowded": True}
-    assert rubric.layout_failures(verdict) == ["2.floats", "crowded"]
-    assert rubric.by_box(["2.floats", "2.belongs", "crowded"]) == {"2": ["floats", "belongs"], "ad": ["crowded"]}
+    verdict = {"2.floats": True, "1.reads": False, "lettering": True, "3.overlaps": True}
+    assert rubric.layout_failures(verdict) == ["2.floats", "3.overlaps"]
+    assert rubric.by_box(["2.floats", "2.covers_person", "3.overlaps"]) == {2: ["floats", "covers_person"], 3: ["overlaps"]}
 
 
 def test_the_marked_ad_keeps_the_picture_and_draws_the_boxes(tmp_path):
