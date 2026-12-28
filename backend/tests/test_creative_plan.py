@@ -27,6 +27,14 @@ def test_the_planner_writes_a_plan_a_background_prompt_and_a_palette():
     assert "few or none is fine" in fastplan.DESIGN_SYSTEM
 
 
+def test_a_placed_asset_needs_a_job_and_a_painted_place_or_it_stays_out():
+    """A piece the judge later has to move was added without a vision: the planner
+    places art only with its part in the story and the painted thing that holds it."""
+    s = fastplan.DESIGN_SYSTEM
+    assert "a job in the story AND a painted place" in s
+    assert "to decorate, fill space or repeat the brand" in s
+
+
 def test_both_painters_paint_from_the_plans_own_prompt():
     b = planned()
     for p in (fill.bg_prompt(b, None), bgfirst.scene_prompt(b)):

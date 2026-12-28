@@ -40,7 +40,7 @@ def test_art_gets_moves_smaller_and_keep_while_copy_never_shrinks_and_nothing_is
     art = rubric_fix.unit_options(2, *boxes[2], ["floats"], [], busy)
     assert {o.action for o in art} == {"move", "scale", "keep"}
     assert all(abs(o.rect[0] - 0.6) + abs(o.rect[1] - 0.6) >= rubric_fix.NEAR for o in art if o.action == "move")
-    copy = rubric_fix.unit_options(1, *boxes[1], ["covers_subject"], [], busy)
+    copy = rubric_fix.unit_options(1, *boxes[1], ["hides_story"], [], busy)
     assert {o.action for o in copy} == {"move", "keep"}
     unreadable = rubric_fix.unit_options(1, *boxes[1], ["low_contrast"], [], busy)
     assert "ink" in {o.action for o in unreadable}
@@ -70,16 +70,17 @@ def test_apply_moves_shrinks_and_recolours(tmp_path):
     assert rubric_fix.apply(b, bg, boxes, rubric_fix.Option("keep", "k", "keep")) == ""
 
 
-def _judge(monkeypatch, verdicts, choice):
+def _judge(monkeypatch, verdicts, choice, after_better=True):
     seq = iter(verdicts)
     monkeypatch.setattr(rubric_fix, "check", lambda *a, **k: next(seq))
+    monkeypatch.setattr(rubric_fix, "better", lambda before, after, **k: after_better)
     monkeypatch.setattr(llm, "chat_vision", lambda *a, **k: json.dumps({"choice": choice}))
 
 
-def test_a_round_that_lowers_the_failures_is_kept(monkeypatch, tmp_path):
+def test_a_round_the_model_prefers_is_kept(monkeypatch, tmp_path):
     bg = painting(tmp_path)
     b = brief()
-    _judge(monkeypatch, [{"2.covers_person": True, "lettering": True}, {"2.covers_person": False}], "A")
+    _judge(monkeypatch, [{"2.hides_story": True, "lettering": True}, {"2.hides_story": False}], "A")
     notes = rubric_fix.rubric_review(bg, b, [], tmp_path, "v1", render, rounds=2)
     assert b.placements[1].rect != [0.6, 0.6, 0.2, 0.2] and len(b.placements) == 3
     assert notes.flags == {"lettering": True, "artefacts": False}
@@ -87,11 +88,12 @@ def test_a_round_that_lowers_the_failures_is_kept(monkeypatch, tmp_path):
     assert any("every check passed" in n for n in notes)
 
 
-def test_a_round_that_does_not_help_is_reverted(monkeypatch, tmp_path):
+def test_a_round_the_model_finds_worse_is_reverted_even_with_fewer_failures(monkeypatch, tmp_path):
+    """Fewer failed answers is no proof: the before/after comparison decides."""
     bg = painting(tmp_path)
     b = brief()
     before = [list(p.rect) for p in b.placements]
-    _judge(monkeypatch, [{"2.floats": True}, {"2.floats": False, "1.overlaps": True}], "A")
+    _judge(monkeypatch, [{"2.floats": True}, {"2.floats": False}], "A", after_better=False)
     notes = rubric_fix.rubric_review(bg, b, [], tmp_path, "v1", render, rounds=2)
     assert [list(p.rect) for p in b.placements] == before and len(b.placements) == 3
     assert any("reverted" in n for n in notes)

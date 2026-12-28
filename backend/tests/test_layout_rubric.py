@@ -30,9 +30,9 @@ def painting(tmp_path, tone=230):
 
 def test_each_box_is_asked_only_the_questions_for_its_kind():
     qs = rubric.questions_for(rubric.numbered(brief().placements))
-    assert {"1.covers_subject", "1.reads"} <= set(qs) and "1.floats" not in qs  # 1 = the copy column
-    assert {"2.covers_person", "2.floats"} <= set(qs) and "2.reads" not in qs  # 2 = art, on its own stage
-    assert "2.covers_subject" not in qs
+    assert {"1.hides_story", "1.reads"} <= set(qs) and "1.floats" not in qs  # 1 = the copy column
+    assert {"2.hides_story", "2.floats"} <= set(qs) and "2.reads" not in qs  # 2 = art, on its own stage
+    assert not any("covers" in q for q in qs)  # overlap alone is no fault: hiding the story is
     assert "3.logo_clear" in qs and "3.floats" not in qs  # 3 = the logo
     assert {"lettering", "artefacts"} <= set(qs) and "crowded" not in qs  # piece count is the planner's
 
@@ -69,7 +69,7 @@ def test_ask_sends_the_boxed_ad_and_the_painting_and_counts_three_votes(monkeypa
 
 def test_lost_votes_are_skipped_and_no_answer_at_all_raises(monkeypatch, tmp_path):
     bg = painting(tmp_path)
-    calls = iter([RuntimeError("quota"), {"answers": {"1.covers_subject": "yes"}}, ValueError("bad json")])
+    calls = iter([RuntimeError("quota"), {"answers": {"1.hides_story": "yes"}}, ValueError("bad json")])
 
     def chat_vision(system, parts, **kw):
         c = next(calls)
@@ -78,18 +78,19 @@ def test_lost_votes_are_skipped_and_no_answer_at_all_raises(monkeypatch, tmp_pat
         return json.dumps(c)
 
     monkeypatch.setattr(llm, "chat_vision", chat_vision)
-    assert rubric.ask(bg, bg, rubric.numbered(brief().placements))["1.covers_subject"] is True
+    assert rubric.ask(bg, bg, rubric.numbered(brief().placements))["1.hides_story"] is True
     monkeypatch.setattr(llm, "chat_vision", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
     with pytest.raises(RuntimeError):
         rubric.ask(bg, bg, rubric.numbered(brief().placements))
 
 
-def test_measured_facts_flag_overlap_the_edge_and_low_contrast(tmp_path):
+def test_measured_facts_flag_the_edge_and_low_contrast_but_never_overlap(tmp_path):
+    """Text over an element can be design: whether an overlap works is the model's call."""
     b = brief(ink="#EEEEEE")  # light ink on light paint
     b.placements[2].rect = [0.05, 0.25, 0.3, 0.2]  # the art runs into the copy column
     b.placements[3].rect = [0.85, 0.9, 0.2, 0.05]  # the logo runs off the right edge
     out = rubric.measured(painting(tmp_path), b.placements, rubric.numbered(b.placements))
-    assert out["1.overlaps"] and out["2.overlaps"] and not out["3.overlaps"]
+    assert not any(k.endswith("overlaps") for k in out)
     assert out["3.off_canvas"] and not out["1.off_canvas"]
     assert out["1.low_contrast"]
     dark = brief()
@@ -97,9 +98,9 @@ def test_measured_facts_flag_overlap_the_edge_and_low_contrast(tmp_path):
 
 
 def test_layout_failures_leave_the_paintings_own_flags_out():
-    verdict = {"2.floats": True, "1.reads": False, "lettering": True, "3.overlaps": True}
-    assert rubric.layout_failures(verdict) == ["2.floats", "3.overlaps"]
-    assert rubric.by_box(["2.floats", "2.covers_person", "3.overlaps"]) == {2: ["floats", "covers_person"], 3: ["overlaps"]}
+    verdict = {"2.floats": True, "1.reads": False, "lettering": True, "3.off_canvas": True}
+    assert rubric.layout_failures(verdict) == ["2.floats", "3.off_canvas"]
+    assert rubric.by_box(["2.floats", "2.hides_story", "3.off_canvas"]) == {2: ["floats", "hides_story"], 3: ["off_canvas"]}
 
 
 def test_the_marked_ad_keeps_the_picture_and_draws_the_boxes(tmp_path):
@@ -116,3 +117,43 @@ def test_copy_spread_over_the_canvas_gets_one_box_per_block():
     boxes = rubric.numbered(b.placements)
     assert [uid for uid, _ in boxes.values()] == ["copy", "copy2", "art1", "logo"]
     assert "2.reads" in rubric.questions_for(boxes)
+
+
+# ── before / after: the model compares the two layouts ──
+
+def _compare(monkeypatch, judge):
+    """judge(first, second) -> the reply; records the image order of each vote."""
+    seen = []
+    def chat_vision(system, parts, **kw):
+        imgs = [p["image_url"]["url"] for p in parts if p.get("type") == "image_url"]
+        seen.append(imgs)
+        return judge(*imgs)
+    monkeypatch.setattr(llm, "chat_vision", chat_vision)
+    monkeypatch.setattr(llm, "img_part", lambda path, **k: {"type": "image_url", "image_url": {"url": str(path)}})
+    return seen
+
+
+def pick(name):
+    """A judge that always prefers the named file, wherever it is shown."""
+    return lambda a, b: json.dumps({"better": "1" if a == name else "2"})
+
+
+def test_the_after_layout_stays_only_when_most_votes_prefer_it(monkeypatch):
+    seen = _compare(monkeypatch, pick("after.png"))
+    assert rubric.better("before.png", "after.png") is True
+    assert sorted(map(tuple, seen)) == [("after.png", "before.png"), ("before.png", "after.png"),
+                                        ("before.png", "after.png")]  # the order swaps between votes
+    _compare(monkeypatch, pick("before.png"))
+    assert rubric.better("before.png", "after.png") is False
+
+
+def test_a_judge_that_always_names_the_first_image_keeps_the_before_layout(monkeypatch):
+    _compare(monkeypatch, lambda a, b: json.dumps({"better": "1"}))  # position bias, not a view
+    assert rubric.better("before.png", "after.png") is False
+
+
+def test_an_unanswered_comparison_keeps_the_before_layout(monkeypatch):
+    _compare(monkeypatch, lambda a, b: json.dumps({"better": "neither"}))
+    assert rubric.better("before.png", "after.png") is False
+    monkeypatch.setattr(llm, "chat_vision", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    assert rubric.better("before.png", "after.png") is False

@@ -4,7 +4,12 @@ The ad is shown with every unit (the copy column, each art piece, the logo) in
 a numbered box. The vision model answers short yes/no questions about each box,
 phrased relative to the scene (never left/right), VOTES times; the majority
 answer per question counts. Code measures only facts it can measure exactly:
-units overlapping, a unit past the canvas edge, copy contrast on its paint.
+a unit past the canvas edge, copy contrast on its paint. Overlap is not one of
+them: text or a logo over a painted element can be design, so whether it hides
+the story is the model's question.
+
+`better` compares the ad before and after a round of fixes; the fixes stay
+only when most votes prefer the after layout.
 
 A check fails when the majority answer is the question's bad answer. The fix
 step (rubric_fix.py) works from the failed checks; nothing here scores or
@@ -23,7 +28,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .. import llm
 from ..compose.backing import text_contrasts
 from ..models import Brief, Placement
-from .onbg import _bounds, _overlap
+from .onbg import _bounds
 from .refine import review_units
 
 log = logging.getLogger("ica.rubric")
@@ -43,12 +48,12 @@ class Question:
 
 
 UNIT_QUESTIONS = (
-    Question("covers_subject", ("copy", "logo"),
-             "Does box {n} cover any part of a face, a head, a person, an animal or the main subject "
-             "the picture is about?", "yes"),
-    # art usually stands on the subject's own stage: only a person under it is a fault
-    Question("covers_person", ("art",),
-             "Does box {n} hide any part of a face, a head, a hand or a person's body?", "yes"),
+    # overlap alone is no fault: a piece layered over an element on purpose, with what
+    # matters still visible, is design
+    Question("hides_story", ("copy", "art", "logo"),
+             "Does box {n} hide something the viewer needs to see to get the picture's story: a face, "
+             "a hand, the main object or what it is doing? A piece over a calm part of the scene, or "
+             "layered over an element with its key part still in view, does not hide it.", "yes"),
     Question("floats", ("art",),
              "Does the object in box {n} hang in the air with nothing in the scene under it, behind it "
              "or holding it?", "yes"),
@@ -148,14 +153,13 @@ def ask(preview: str, bg_path: str, boxes: dict[int, tuple[str, list[Placement]]
 
 
 def measured(bg_path: str, placements: list[Placement], boxes: dict[int, tuple[str, list[Placement]]]) -> dict[str, bool]:
-    """Facts code measures, as failed checks: overlap, off_canvas, low_contrast (copy)."""
+    """Facts code measures, as failed checks: off_canvas, low_contrast (copy)."""
     rects = {n: _bounds(u) for n, (_, u) in boxes.items()}
     contrast = text_contrasts(bg_path, placements)
     index = {id(p): i for i, p in enumerate(placements)}
     out = {}
     for n, (uid, unit) in boxes.items():
         x, y, w, h = rects[n]
-        out[f"{n}.overlaps"] = any(_overlap(rects[n], r) for m, r in rects.items() if m != n)
         out[f"{n}.off_canvas"] = x < EDGE or y < EDGE or x + w > 1 - EDGE or y + h > 1 - EDGE
         if kind_of(uid) == "copy":
             cs = [contrast[index[id(p)]] for p in unit if id(p) in index and contrast[index[id(p)]] is not None]
@@ -182,6 +186,37 @@ def by_box(failed: list[str]) -> dict[int, list[str]]:
         if box.isdigit():
             out.setdefault(int(box), []).append(key)
     return out
+
+
+COMPARE_SYSTEM = """You are a senior art director choosing between two layouts of the same social ad:
+the same painting, the same words and brand pieces, placed differently.
+
+Pick the layout that works better as a finished ad: every word reads at a glance, nothing hides what the
+picture is about, and every piece looks placed on purpose as part of the composition (resting on, framed
+by or layered with the scene), not dropped on or crowded. Overlap is fine when it looks intended.
+Return JSON only: {"better": "1" or "2", "why": "<short>"}"""
+
+
+def better(before: str, after: str, votes: int = VOTES) -> bool:
+    """True when most votes prefer the after layout. The two are shown in swapped order
+    on alternate votes, so a judge that always names one position cannot win it; a tie,
+    a lost vote or no answer keeps the before layout."""
+    def vote(i: int) -> str | None:
+        first, second = (after, before) if i % 2 else (before, after)
+        parts = [{"type": "text", "text": "Layout 1:"}, llm.img_part(first),
+                 {"type": "text", "text": "Layout 2:"}, llm.img_part(second)]
+        try:
+            reply = llm.parse_json_reply(llm.chat_vision(COMPARE_SYSTEM, parts, json_mode=True, attempts=2))
+        except Exception as e:  # noqa: BLE001 - provider errors vary; one lost vote, the others still count
+            log.warning("compare vote %d failed (%s)", i + 1, str(e)[:80])
+            return None
+        said = str(reply.get("better") or "").strip()
+        return {"1": first, "2": second}.get(said)
+
+    with ThreadPoolExecutor(max_workers=max(1, votes)) as ex:
+        picks = list(ex.map(vote, range(votes)))
+    for_after = sum(p == after for p in picks)
+    return for_after * 2 > votes
 
 
 def summary(verdict: dict[str, bool]) -> str:

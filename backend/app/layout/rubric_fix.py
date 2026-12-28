@@ -7,9 +7,11 @@ best on its paint, or keep. The model sees the ad, the problems and the menu,
 and picks one. Nothing is dropped or added here: which pieces the ad holds is
 the planner's call (its picture).
 
-After a round of fixes the ad is rendered and checked again; the round is
-kept only when fewer checks fail, otherwise every placement goes back to how
-it was. Code never chooses a fix and never scores a layout.
+After a round of fixes the ad is rendered again and the model compares it with
+the ad before the round (rubric.better); the round is kept only when most
+votes prefer it, otherwise every placement goes back to how it was. A count of
+failed answers is no proof that the ad got better. Code never chooses a fix
+and never scores a layout.
 """
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ from ..compose.backing import best_ink, under_luminance
 from ..models import Brief, Placement
 from .onbg import MARGIN, _bounds, _describe, busyness, candidate_spots
 from .refine import ReviewNotes
-from .rubric import PAINT_FLAGS, by_box, check, kind_of, layout_failures, marked, numbered
+from .rubric import PAINT_FLAGS, better, by_box, check, kind_of, layout_failures, marked, numbered
 
 log = logging.getLogger("ica.rubric")
 
@@ -33,12 +35,10 @@ NEAR = 0.08  # a spot this close (|dx| + |dy|) to where the unit is now is no mo
 SMALLER = 0.8
 
 PROBLEMS = {
-    "covers_subject": "it covers a face, a person or the main subject",
-    "covers_person": "it hides part of a face, a head, a hand or a person's body",
+    "hides_story": "it hides something the viewer needs to see to get the picture's story",
     "floats": "it floats with nothing in the scene holding it",
     "reads": "its words do not read at a glance",
     "logo_clear": "the logo is hard to see against the paint",
-    "overlaps": "it overlaps another piece (measured)",
     "off_canvas": "it runs past the canvas edge (measured)",
     "low_contrast": "its text has low contrast on the paint under it (measured)",
 }
@@ -152,7 +152,7 @@ def rubric_review(
     render: Callable[[str, Brief, Path], object],
     rounds: int | None = None,
 ) -> ReviewNotes:
-    """Check, fix, check again; a round stays only when fewer checks fail. Notes
+    """Check, fix, compare; a round stays only when the model prefers it. Notes
     for the job log; `.flags` carry the painting's own checks (lettering, artefacts)."""
     rounds = config.MAX_JUDGE_ROUNDS if rounds is None else rounds
     cat = {a.id: a for a in catalog or []}
@@ -178,19 +178,19 @@ def rubric_review(
         if not applied:
             notes.append(f"rubric round {r}: every unit kept as it is")
             break
-        preview = Path(workdir) / f"{vid}_rubric{r}.png"
-        render(bg_path, brief, preview)
-        try:
-            after = check(str(preview), bg_path, brief)
-        except Exception as e:  # noqa: BLE001 - unverified fixes are not kept
+        fixed = Path(workdir) / f"{vid}_rubric{r}.png"
+        render(bg_path, brief, fixed)
+        if not better(str(preview), str(fixed)):
             brief.placements = saved
-            notes.append(f"rubric round {r}: recheck unavailable, fixes reverted ({str(e)[:60]})")
-            break
-        now = layout_failures(after)
-        if len(now) >= len(failed):
-            brief.placements = saved
-            notes.append(f"rubric round {r}: reverted ({len(now)} checks failed after, {len(failed)} before)")
+            notes.append(f"rubric round {r}: reverted (the layout before the fixes reads better)")
             break
         notes += applied
-        verdict = after
+        preview = fixed
+        if r == rounds:
+            break
+        try:
+            verdict = check(str(preview), bg_path, brief)
+        except Exception as e:  # noqa: BLE001 - the kept fixes stand; no further round
+            notes.append(f"rubric round {r + 1}: judge unavailable ({str(e)[:60]})")
+            break
     return notes
