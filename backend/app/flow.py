@@ -18,6 +18,7 @@ from .brief.craft import craft_scene
 from .brief.fastplan import plan_cohorts_llm
 from .compose.fill import fill_background
 from .fidelity.manifest import build_manifest
+from .layout import grounding, onbg
 from .layout.blueprint import critique_blueprint, render_blueprint
 from .layout.canvas import _brief_size, _field_fill, _rect_px, render_composite, render_layout
 from .layout.rubric_fix import rubric_review
@@ -95,6 +96,7 @@ def _cohort_to_brief(job: Job, c: Cohort) -> Brief:
         bg_prompt=c.bg_prompt,
         palette=c.palette,
         focal=c.focal,
+        subject_refs=c.subject_refs,
         design_language=c.design_language,
         composition=c.composition,
         palette_roles=c.palette_roles,
@@ -437,6 +439,8 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
             if ghosted and config.image_profile()["reference"] == "full":
                 ghosted = _refill_without_copy(job, vid, variant, brief, bg, bid, jdir, capture_fill_request, ghosted)
             _settle_copy(job, vid, str(bg), brief)
+            for note in grounding.ground_callouts(str(bg), brief):
+                _log(job, f"{vid}: {note}")
         except _AlreadyPainted:
             pass  # background-first: the scene is already on disk
         except Exception as e:
@@ -641,18 +645,37 @@ def _preflight_blueprint(job: Job, vid: str, brief: Brief, jdir: Path, bid: str)
         _log(job, f"{vid}: blueprint preflight skipped ({str(e)[:60]})")
 
 
+def _resolve_subject_refs(brand_id: str, refs: list[str] | None) -> list[str]:
+    """Resolve product/subject references (file paths or catalog asset IDs) to existing raster paths."""
+    out: list[str] = []
+    for r in refs or []:
+        if not r:
+            continue
+        p = Path(r)
+        if p.exists():
+            out.append(str(p))
+            continue
+        if brand_id:
+            a = store.get_asset(brand_id, r)
+            ap = getattr(a, "png", None) or getattr(a, "path", None) if a else None
+            if ap and Path(ap).exists():
+                out.append(str(ap))
+    return out
+
+
 def _paint_scene_and_place(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, contact: str) -> str:
-    """Background-first: paint the strategy-led scene with no reference (clean
-    by construction), then set the layout on it (vision art director, or the
+    """Background-first: paint the strategy-led scene (with optional product subject
+    references), then set the layout on it (vision art director, or the
     calm-area search). Raises when the painting fails; returns how it was placed."""
     from .compose.bgfirst import scene_prompt
     from .compose.fill import _size_str
-    from .layout import onbg
+    from .layout import grounding, onbg
 
     prompt = scene_prompt(brief, ctx.grammar, brand_id=ctx.bid)
+    subject_paths = _resolve_subject_refs(ctx.bid, brief.subject_refs)
     ctx.stage(vid, "painting the scene")
-    Path(bg).write_bytes(llm.generate_image(prompt, size=_size_str(brief.ratio)))
-    variant.fill_prompt, variant.ref_image = prompt, ""
+    Path(bg).write_bytes(llm.generate_image(prompt, ref_paths=subject_paths or None, size=_size_str(brief.ratio)))
+    variant.fill_prompt, variant.ref_image = prompt, (subject_paths[0] if subject_paths else "")
     variant.fill_model = config.image_model_label()
     ctx.stage(vid, "art director placing the design on the painting")
     placed, how = None, "calm-area search"
@@ -662,6 +685,8 @@ def _paint_scene_and_place(ctx, vid: str, variant: Variant, brief: Brief, bg: Pa
     except Exception as e:  # the calm-area search still places it
         _log(ctx.job, f"{vid}: vision layout skipped ({str(e)[:60]})")
     brief.placements = placed or onbg.place(str(bg), brief)
+    for note in grounding.ground_callouts(str(bg), brief):
+        _log(ctx.job, f"{vid}: {note}")
     _log(ctx.job, f"{vid}: background-first — scene painted ({brief.trend or 'no trend'}), layout set on it by the {how}")
     return how
 

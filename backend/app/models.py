@@ -199,6 +199,7 @@ class Brief(BaseModel):
     bg_prompt: str = ""  # the planner's own prompt for the background painting
     palette: list[str] = []  # the colours this design uses, dominant first
     focal: str = ""  # the single thing the eye lands on first
+    subject_refs: list[str] = []  # product/subject image paths or asset ids rendered into the scene
     violations: list[str] = []
 
 
@@ -237,6 +238,7 @@ class Cohort(BaseModel):
     bg_prompt: str = ""  # the planner's own prompt for the background painting
     palette: list[str] = []  # the colours this design uses, dominant first
     focal: str = ""  # the single thing the eye lands on first
+    subject_refs: list[str] = []  # product/subject image paths or asset ids rendered into the scene
     expressiveness: Optional[Expressiveness] = None  # the director's target level for this design
 
 

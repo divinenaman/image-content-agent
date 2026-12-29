@@ -67,5 +67,11 @@ def scene_prompt(brief: Brief, grammar=None, brand_id: str = "") -> str:
             continue
         a = store.get_asset(brand_id, p.asset_id) if brand_id and p.asset_id else None
         lines.append(f"At the {_where(p.rect)}: {stage_setting(p, a.name if a else p.role.replace('_', ' '))}.")
+    if brief.subject_refs:
+        lines.append(
+            "Product subject reference attached: render this exact product faithfully as the hero in the scene "
+            "(matching its shape, colourway, materials and details) in the requested context — e.g. 3D studio "
+            "product breakdown, worn by a model, or lifestyle staging — with clean negative space around it for copy and callouts."
+        )
     lines.append(_no_text_line())
     return "\n".join(lines)
