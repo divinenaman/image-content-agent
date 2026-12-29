@@ -102,9 +102,10 @@ def render_blueprint(brief: Brief, out_path: Path | str, brand_id: str = "", for
         px, py, pw, ph = int(p.rect[0] * w), int(p.rect[1] * h), max(1, int(p.rect[2] * w)), max(1, int(p.rect[3] * h))
         if p.kind == "image" and brand_id and p.asset_id:
             asset = store.get_asset(brand_id, p.asset_id)
-            if asset and Path(asset.path).exists():
+            ap = getattr(asset, "png", None) or getattr(asset, "path", None) if asset else None
+            if ap and Path(ap).exists():
                 try:
-                    _paste_asset(canvas, Path(asset.path), (px, py, pw, ph),
+                    _paste_asset(canvas, Path(ap), (px, py, pw, ph),
                                  float((p.style or {}).get("rotation") or 0))
                 except Exception as e:  # noqa: BLE001 - missing/corrupt asset falls back to box
                     log.debug("blueprint asset paste skipped (%s): %s", p.asset_id, e)
