@@ -64,3 +64,17 @@ def test_ground_callouts_updates_arrow_endpoints_from_vision(monkeypatch, tmp_pa
     arrow = next(p for p in b.placements if p.kind == "shape" and p.style.get("shape") == "arrow")
     assert arrow.style["to"] == [0.64, 0.62]
     assert notes
+
+
+def test_ground_callouts_normalizes_1000_scale_coordinates(monkeypatch, tmp_path):
+    bg = tmp_path / "bg.png"
+    Image.new("RGB", (1024, 1280), (20, 24, 32)).save(bg)
+    b = _arrow_brief()
+    monkeypatch.setattr(
+        llm,
+        "chat_vision",
+        lambda *a, **k: '{"anchors": [{"target": "heel air cushion", "x": 640, "y": 620}]}',
+    )
+    grounding.ground_callouts(str(bg), b)
+    arrow = next(p for p in b.placements if p.kind == "shape" and p.style.get("shape") == "arrow")
+    assert arrow.style["to"] == [0.64, 0.62]

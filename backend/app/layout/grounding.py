@@ -21,7 +21,10 @@ Output ONLY JSON: {"anchors": [{"target": "<exact target string>", "x": 0.0..1.0
 
 
 def _clamp01(v: float) -> float:
-    return round(min(max(float(v), 0.03), 0.97), 4)
+    f = float(v)
+    if f > 1.0:
+        f = f / 1000.0 if f > 100.0 else f / 100.0
+    return round(min(max(f, 0.03), 0.97), 4)
 
 
 def _callout_targets(placements: list[Placement]) -> list[str]:
