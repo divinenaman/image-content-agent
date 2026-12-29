@@ -1,10 +1,14 @@
 """Fixing what the layout rubric (rubric.py) found: the model picks from a menu.
 
 For each box with failed checks code builds the menu of fixes it can apply
-exactly: move to one of a few calm spots it computes (shown as lettered
-boxes), one step smaller (art, logo), recolour the copy to the ink that reads
-best on its paint, or keep. The model sees the ad, the problems and the menu,
-and picks one. Nothing is dropped or added here: which pieces the ad holds is
+exactly: copy moves to one of a few calm spots it computes (lettered boxes);
+art and the logo move to any of a grid of lettered points over the picture,
+since art belongs on a painted thing (a hearth, a shelf), not in calm space;
+one step smaller (art, logo); recolour the copy to the ink that reads best on
+its paint; or keep. The model sees the plan (the vision card), the gaps the
+check named, the ad, the problems and the menu, and picks the option that
+brings the ad closer to the plan. A painting that misses the plan is noted,
+never answered by moving pieces. Nothing is dropped or added here: which pieces the ad holds is
 the planner's call (its picture).
 
 After a round of fixes the ad is rendered again and the model compares it with
@@ -26,16 +30,21 @@ from ..compose.backing import best_ink, under_luminance
 from ..models import Brief, Placement
 from .onbg import MARGIN, _bounds, _describe, busyness, candidate_spots
 from .refine import ReviewNotes
-from .rubric import PAINT_FLAGS, better, by_box, check, kind_of, layout_failures, marked, numbered
+from .rubric import PAINT_FLAGS, better, by_box, check, kind_of, layout_failures, marked, numbered, vision_card
 
 log = logging.getLogger("ica.rubric")
 
-MOVE_SPOTS = 3
+MOVE_SPOTS = 3  # calm spots offered to copy
+GRID = 5  # art and logo: GRID x GRID points over the picture
+DOT = 0.02  # a point is drawn as a small lettered box
 NEAR = 0.08  # a spot this close (|dx| + |dy|) to where the unit is now is no move
 SMALLER = 0.8
 
 PROBLEMS = {
     "hides_story": "it hides something the viewer needs to see to get the picture's story",
+    "on_stage": "it is not on the painted thing the plan sets it on",
+    "on_ground": "the copy does not rest on the ground the plan gives it",
+    "as_planned": "it does not sit where and how the plan means it",
     "floats": "it floats with nothing in the scene holding it",
     "reads": "its words do not read at a glance",
     "logo_clear": "the logo is hard to see against the paint",
@@ -43,12 +52,14 @@ PROBLEMS = {
     "low_contrast": "its text has low contrast on the paint under it (measured)",
 }
 
-FIX_SYSTEM = """You are a senior art director fixing a social ad. The first image is the ad with the
-piece to fix in a numbered magenta box; lettered magenta boxes, when shown, are places that piece could
-move to at the same size. You get the problems a check found and a menu of fixes.
+FIX_SYSTEM = """You are a senior art director bringing a social ad closer to its designer's plan. The
+first image is the ad with the piece to fix in a numbered magenta box; lettered magenta boxes are places
+that piece could move to at the same size, and small lettered squares are points its centre could move
+to. You get the plan, the gaps a check found, the problems with this piece and a menu of fixes.
 
-Pick the ONE option that best fixes the problems while the ad still tells its story and the picture's
-main subject stays the star. Pick "keep" only when every other option makes the ad worse.
+Pick the ONE option that brings the ad closest to the plan (the piece on the thing the plan sets it on,
+the reading order the plan gives) while the picture's main subject stays the star. Pick "keep" only
+when every other option takes the ad further from the plan.
 Return JSON only: {"choice": "<option id>", "why": "<short>"}"""
 
 
@@ -69,10 +80,14 @@ def unit_options(n: int, uid: str, unit: list[Placement], problems: list[str], o
                  busy) -> list[Option]:
     """The fixes code can apply to one unit."""
     x, y, w, h = _bounds(unit)
-    spots = [s for s in candidate_spots(busy, w, h, avoid=others, k=MOVE_SPOTS + 1)
-             if abs(s[0] - x) + abs(s[1] - y) >= NEAR][:MOVE_SPOTS]
-    opts = [Option(L, f"move it to box {L}", "move", n, s) for L, s in zip(string.ascii_uppercase, spots)]
     kind = kind_of(uid)
+    if kind == "copy":
+        spots = [s for s in candidate_spots(busy, w, h, avoid=others, k=MOVE_SPOTS + 1)
+                 if abs(s[0] - x) + abs(s[1] - y) >= NEAR][:MOVE_SPOTS]
+        opts = [Option(L, f"move it to box {L}", "move", n, s) for L, s in zip(string.ascii_uppercase, spots)]
+    else:
+        opts = [Option(L, f"move its centre to point {L}", "move", n, s)
+                for L, s in zip(string.ascii_uppercase, _grid_spots(x, y, w, h))]
     if kind != "copy":
         opts.append(Option("smaller", "make it one step smaller, centred where it is", "scale", n))
     if kind == "copy" and {"reads", "low_contrast"} & set(problems):
@@ -80,11 +95,36 @@ def unit_options(n: int, uid: str, unit: list[Placement], problems: list[str], o
     return opts + [Option("keep", "leave it as it is", "keep")]
 
 
-def choose(preview: str, n: int, problems: list[str], opts: list[Option], boxes: dict, cat: dict) -> Option:
+def _grid_spots(x: float, y: float, w: float, h: float) -> list[list[float]]:
+    """The unit's rect re-centred on each grid point (kept on the canvas), its own spot left out."""
+    out = []
+    for j in range(GRID):
+        for i in range(GRID):
+            cx, cy = (i + 0.5) / GRID, (j + 0.5) / GRID
+            nx = min(max(cx - w / 2, MARGIN), 1 - MARGIN - w)
+            ny = min(max(cy - h / 2, MARGIN), 1 - MARGIN - h)
+            if abs(nx - x) + abs(ny - y) >= NEAR and [nx, ny, w, h] not in out:
+                out.append([nx, ny, w, h])
+    return out
+
+
+def _drawn(o: Option) -> list[float]:
+    """A point option is drawn as a small square at the centre it moves to."""
+    if not o.label.startswith("move its centre"):
+        return o.rect
+    x, y, w, h = o.rect
+    return [x + w / 2 - DOT / 2, y + h / 2 - DOT / 2, DOT, DOT]
+
+
+def choose(preview: str, n: int, problems: list[str], opts: list[Option], boxes: dict, cat: dict,
+           card: str = "", gaps: list[str] | tuple = ()) -> Option:
     """The model's pick; "keep" when the answer names no option."""
     uid, unit = boxes[n]
-    drawn = {n: _bounds(unit), **{o.id: o.rect for o in opts if o.action == "move"}}
-    text = (f"Box {n} holds {_what(uid, unit, cat)}.\nProblems: {'; '.join(PROBLEMS.get(p, p) for p in problems)}.\nOptions:\n"
+    drawn = {n: _bounds(unit), **{o.id: _drawn(o) for o in opts if o.action == "move"}}
+    plan = (card + "\n") if card else ""
+    if gaps:
+        plan += "Gaps between the plan and the ad: " + " | ".join(gaps) + "\n"
+    text = (f"{plan}Box {n} holds {_what(uid, unit, cat)}.\nProblems: {'; '.join(PROBLEMS.get(p, p) for p in problems)}.\nOptions:\n"
             + "\n".join(f"- {o.id}: {o.label}" for o in opts))
     parts = [{"type": "text", "text": text}, llm.img_part(marked(preview, drawn, suffix=f"fix_{n}"))]
     by_id = {o.id.lower(): o for o in opts}
@@ -124,7 +164,8 @@ def apply(brief: Brief, bg_path: str, boxes: dict, opt: Option) -> str:
     return f"rubric: {uid} {opt.label}"
 
 
-def fix_round(bg_path: str, brief: Brief, preview: str, failed: list[str], cat: dict) -> list[str]:
+def fix_round(bg_path: str, brief: Brief, preview: str, failed: list[str], cat: dict,
+              gaps: list[str] | tuple = ()) -> list[str]:
     """One fix per failing box, each picked by the model from its menu."""
     busy = busyness(bg_path)
     boxes = numbered(brief.placements)
@@ -137,7 +178,8 @@ def fix_round(bg_path: str, brief: Brief, preview: str, failed: list[str], cat: 
         opts = unit_options(n, uid, unit, problems, others, busy)
         if len(opts) < 2:
             continue
-        note = apply(brief, bg_path, boxes, choose(preview, n, problems, opts, boxes, cat))
+        card = vision_card(brief, boxes)
+        note = apply(brief, bg_path, boxes, choose(preview, n, problems, opts, boxes, cat, card, gaps))
         if note:
             notes.append(note)
     return notes
@@ -156,15 +198,17 @@ def rubric_review(
     for the job log; `.flags` carry the painting's own checks (lettering, artefacts)."""
     rounds = config.MAX_JUDGE_ROUNDS if rounds is None else rounds
     cat = {a.id: a for a in catalog or []}
-    notes = ReviewNotes()
+    notes = ReviewNotes(flags={k: False for k in PAINT_FLAGS})
+    notes.paint_gaps = []
     preview = Path(workdir) / f"{vid}_rubric0.png"
     render(bg_path, brief, preview)
     try:
-        verdict = check(str(preview), bg_path, brief)
+        verdict, gaps = check(str(preview), bg_path, brief)
     except Exception as e:  # noqa: BLE001 - an unusable judge keeps the layout as it stands
         notes.append(f"rubric: judge unavailable ({str(e)[:60]})")
         return notes
     notes.flags = {k: bool(verdict.get(k)) for k in PAINT_FLAGS}
+    notes.paint_gaps = list(gaps) if verdict.get("shows_scene") else []  # what a repaint must get right
     if any(notes.flags.values()):
         notes.append("rubric: painting flagged (" + ", ".join(k for k, v in notes.flags.items() if v) + ")")
     for r in range(1, rounds + 1):
@@ -173,14 +217,17 @@ def rubric_review(
             notes.append(f"rubric round {r}: every check passed")
             break
         notes.append(f"rubric round {r}: failed {', '.join(failed)}")
+        if gaps:
+            notes.append(f"rubric round {r}: gaps: {' | '.join(gaps)}")
         saved = [p.model_copy(deep=True) for p in brief.placements]
-        applied = fix_round(bg_path, brief, str(preview), failed, cat)
+        card = vision_card(brief, numbered(brief.placements))
+        applied = fix_round(bg_path, brief, str(preview), failed, cat, gaps)
         if not applied:
             notes.append(f"rubric round {r}: every unit kept as it is")
             break
         fixed = Path(workdir) / f"{vid}_rubric{r}.png"
         render(bg_path, brief, fixed)
-        if not better(str(preview), str(fixed)):
+        if not better(str(preview), str(fixed), card=card):
             brief.placements = saved
             notes.append(f"rubric round {r}: reverted (the layout before the fixes reads better)")
             break
@@ -189,7 +236,7 @@ def rubric_review(
         if r == rounds:
             break
         try:
-            verdict = check(str(preview), bg_path, brief)
+            verdict, gaps = check(str(preview), bg_path, brief)
         except Exception as e:  # noqa: BLE001 - the kept fixes stand; no further round
             notes.append(f"rubric round {r + 1}: judge unavailable ({str(e)[:60]})")
             break

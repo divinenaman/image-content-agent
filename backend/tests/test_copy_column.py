@@ -70,3 +70,16 @@ def test_placement_on_the_painting_starts_from_the_column(tmp_path):
     ps = onbg.place_prep(b)
     head, sub = by_role(ps, "headline"), by_role(ps, "sub")
     assert sub.rect[1] - (head.rect[1] + head.rect[3]) < 0.05
+
+
+def test_copy_the_plan_drew_apart_stays_apart_each_block_its_own_column():
+    """The plan's own grouping is kept: a CTA drawn at the bottom stays at the bottom
+    on its pill; the headline and sub drawn together form one column."""
+    ps = [text("headline", [0.10, 0.10, 0.60, 0.12]), text("sub", [0.10, 0.25, 0.50, 0.04]),
+          text("cta", [0.35, 0.84, 0.30, 0.04], content="Go"), pill([0.33, 0.83, 0.34, 0.06])]
+    out = system.copy_column(ps, palette=["#58CC02"], apart=True)
+    head, sub, cta = by_role(out, "headline"), by_role(out, "sub"), by_role(out, "cta")
+    assert sub.rect[0] == pytest.approx(head.rect[0])  # headline and sub: one column
+    assert cta.rect[1] > 0.8  # the CTA keeps the plan's place at the bottom
+    p = by_role(out, "cta_pill", "shape")
+    assert p.rect[1] < cta.rect[1] < p.rect[1] + p.rect[3]

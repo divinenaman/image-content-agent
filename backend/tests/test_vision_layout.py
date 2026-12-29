@@ -102,3 +102,21 @@ def test_copy_zones_reach_the_painter_as_tone_words_not_hazes():
 def test_a_card_shows_the_step_the_variant_is_on(tmp_path):
     (tmp_path / "j_v1_stage.txt").write_text("painting the scene")
     assert chat.variant_progress(tmp_path, "j_v1")["status"] == "painting the scene"
+
+
+def test_a_copy_block_the_plan_set_apart_is_placed_by_its_part(monkeypatch, tmp_path):
+    """The CTA the plan put at the bottom is its own unit: the art director places it
+    where its part says, the main copy goes on a numbered spot."""
+    fixed_spots(monkeypatch)
+    b = brief()
+    b.placements.insert(2, T("cta", [0.35, 0.84, 0.3, 0.05], "Go"))
+    b.placements[2].why = "the call to act, at the bottom centre for the thumb"
+    seen = answer(monkeypatch, [{"id": "copy", "spot": 1}, {"id": "copy2", "x": 0.35, "y": 0.86},
+                                {"id": "art1", "x": 0.6, "y": 0.5}, {"id": "logo", "x": 0.06, "y": 0.9}])
+    ps = onbg.vision_place(painting(tmp_path), b)
+    pill = next(p for p in ps if p.role == "cta_pill")  # the CTA got its pill: the unit's top-left
+    head = next(p for p in ps if p.role == "headline")
+    assert pill.rect[:2] == pytest.approx([0.35, 0.86])
+    assert head.rect[1] < 0.3  # the main copy on spot 1
+    units = seen["parts"][0]["text"]
+    assert '"copy2"' in units and "bottom centre for the thumb" in units

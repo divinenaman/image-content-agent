@@ -328,7 +328,7 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         except OSError as e:
             _log(job, f"{vid}: stage note skipped ({e})")
 
-    ctx = SimpleNamespace(job=job, bid=bid, jdir=jdir, grammar=grammar, stage=_stage)
+    ctx = SimpleNamespace(job=job, bid=bid, jdir=jdir, grammar=grammar, stage=_stage, paint_gaps={})
     review_flags: dict[str, dict] = {}  # per variant: the review's painting flags, for the pick
 
     def run_variant(i: int, cohort: Cohort) -> Variant:
@@ -751,12 +751,25 @@ def _review(ctx, vid: str, bg: str, brief: Brief, contact: str, rounds: int | No
         return {}
     for n in notes:
         _log(ctx.job, f"{vid}: {n}")
+    gaps = getattr(ctx, "paint_gaps", None)
+    if isinstance(gaps, dict):  # what the painting missed of the plan, for a repaint
+        gaps[vid] = list(getattr(notes, "paint_gaps", []) or [])
     return dict(getattr(notes, "flags", {}) or {})
+
+
+REPAINT_REASONS = {"lettering": "lettering", "artefacts": "artefacts", "shows_scene": "the painting missing the plan"}
 
 
 def _repaint_reason(flags: dict | None) -> str:
     """Why a reviewed painting must be painted again ("" when it is clean)."""
-    return ", ".join(k for k in ("lettering", "artefacts") if (flags or {}).get(k))
+    return ", ".join(label for k, label in REPAINT_REASONS.items() if (flags or {}).get(k))
+
+
+def _with_plan_gaps(bg_prompt: str, gaps: list[str]) -> str:
+    """The painter's prompt plus what the first painting missed of the plan."""
+    if not gaps:
+        return bg_prompt
+    return f"{bg_prompt.rstrip()} Paint it exactly as planned; the last painting missed this: {' '.join(gaps)}"
 
 
 def _repaint_clean(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, contact: str, reason: str) -> dict:
@@ -766,7 +779,15 @@ def _repaint_clean(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, cont
     _log(ctx.job, f"{vid}: repaint — the review found {reason} in the painting; "
                   "painting a clean scene background-first, no reference")
     ctx.stage(vid, "repainting a clean scene")
-    _paint_scene_and_place(ctx, vid, variant, brief, bg, contact)
+    gaps = (getattr(ctx, "paint_gaps", None) or {}).get(vid) or []
+    if gaps:
+        _log(ctx.job, f"{vid}: repaint told what it missed: {' | '.join(gaps)[:200]}")
+    planned = brief.bg_prompt
+    brief.bg_prompt = _with_plan_gaps(planned, gaps)
+    try:
+        _paint_scene_and_place(ctx, vid, variant, brief, bg, contact)
+    finally:
+        brief.bg_prompt = planned
     brief.trajectory = variant.trajectory = "bg"
     variant.fill_error = ""
     try:
