@@ -153,3 +153,20 @@ def test_a_painting_gap_is_kept_for_the_repaint(monkeypatch, tmp_path):
     monkeypatch.setattr(rubric_fix, "check", lambda *a, **k: next(seq))
     notes = rubric_fix.rubric_review(bg, b, [], tmp_path, "v1", render, rounds=2)
     assert notes.paint_gaps == ["the bridge is grey; the plan wants it Fox-orange"]
+
+
+def test_scrim_option_offered_for_unreadable_copy_and_adds_backing_shape(tmp_path):
+    bg = painting(tmp_path)
+    b = brief()
+    opts = rubric_fix.unit_options(1, "copy", [b.placements[0]], ["reads"], [], rubric_fix.busyness(bg))
+    assert any(o.action == "scrim" for o in opts)
+    scrim_opt = next(o for o in opts if o.action == "scrim")
+    boxes = rubric_fix.numbered(b.placements)
+    before = len(b.placements)
+    note = rubric_fix.apply(b, bg, boxes, scrim_opt)
+    assert "backing panel" in note
+    assert len(b.placements) == before + 1
+    backing = b.placements[0]
+    assert backing.kind == "shape"
+    assert backing.role == "scrim"
+    assert backing.style.get("fill")

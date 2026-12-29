@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable
 
 from .. import config, llm
-from ..compose.backing import best_ink, under_luminance
+from ..compose.backing import best_ink, ink_is_light, under_luminance
 from ..models import Brief, Placement
 from .onbg import MARGIN, _bounds, _describe, busyness, candidate_spots
 from .refine import ReviewNotes
@@ -92,6 +92,7 @@ def unit_options(n: int, uid: str, unit: list[Placement], problems: list[str], o
         opts.append(Option("smaller", "make it one step smaller, centred where it is", "scale", n))
     if kind == "copy" and {"reads", "low_contrast"} & set(problems):
         opts.append(Option("ink", "recolour its text to the ink that reads best on the paint under it", "ink", n))
+        opts.append(Option("scrim", "add a soft translucent backing panel behind the text so it reads cleanly", "scrim", n))
     return opts + [Option("keep", "leave it as it is", "keep")]
 
 
@@ -161,6 +162,25 @@ def apply(brief: Brief, bg_path: str, boxes: dict, opt: Option) -> str:
             if p.kind == "text":
                 ink = best_ink(under_luminance(bg_path, p, brief.placements), list(brief.palette or []))
                 p.style = {**(p.style or {}), "color": ink}
+    elif opt.action == "scrim":
+        x, y, w, h = _bounds(unit)
+        pad_x, pad_y = 0.025, 0.02
+        sx = max(MARGIN, x - pad_x)
+        sy = max(MARGIN, y - pad_y)
+        sw = min(1 - MARGIN - sx, w + 2 * pad_x)
+        sh = min(1 - MARGIN - sy, h + 2 * pad_y)
+        inks = [str((p.style or {}).get("color") or "") for p in unit if p.kind == "text"]
+        light_ink = any(ink_is_light(c) for c in inks)
+        fill = "#0F172AB8" if light_ink else "#FFFFFFD9"
+        scrim = Placement(
+            kind="shape",
+            role="scrim",
+            rect=[sx, sy, sw, sh],
+            why="soft backing panel so copy reads cleanly over textured background",
+            style={"shape": "rect", "fill": fill, "radius": 18},
+        )
+        first_idx = min(brief.placements.index(p) for p in unit)
+        brief.placements.insert(first_idx, scrim)
     return f"rubric: {uid} {opt.label}"
 
 

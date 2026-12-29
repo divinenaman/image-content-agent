@@ -18,6 +18,7 @@ from .brief.craft import craft_scene
 from .brief.fastplan import plan_cohorts_llm
 from .compose.fill import fill_background
 from .fidelity.manifest import build_manifest
+from .layout.blueprint import critique_blueprint, render_blueprint
 from .layout.canvas import _brief_size, _field_fill, _rect_px, render_composite, render_layout
 from .layout.rubric_fix import rubric_review
 from .ingest.pipeline import run_ingest
@@ -370,6 +371,7 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         bg = jdir / f"{vid}_bg.png"
         painted = False
         if brief.trajectory == "bg":
+            _preflight_blueprint(job, vid, brief, jdir, bid)
             _stage(vid, "art director writing the painter's brief")
             brief.bg_prompt = craft_scene(brief, design_voice=getattr(ctx.grammar, "design_voice", None))
             try:
@@ -396,6 +398,8 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
             _log(job, f"{vid}: layout system skipped ({str(e)[:60]})")
 
         # ── WIREFRAME: the pieces, positioned on a plain canvas ──
+        if not painted:
+            _preflight_blueprint(job, vid, brief, jdir, bid)
         proof = jdir / f"{vid}_layout.png"
         _log(job, f"{vid}: wireframe — {len(brief.placements)} pieces on the blank canvas")
         render_layout(brief, proof, brand_id=bid, mode="proof")
@@ -620,6 +624,21 @@ def _flat_field_fallback(job: Job, vid: str, brief: Brief, bg: Path, err: Except
         x, y, w, h = _rect_px(f.rect, W, H)
         d.rectangle([x, y, x + w, y + h], fill=_field_fill(f))
     im.save(bg)
+
+
+def _preflight_blueprint(job: Job, vid: str, brief: Brief, jdir: Path, bid: str) -> None:
+    """Render and critique the spatial blueprint before expensive image painting."""
+    try:
+        bp_path = jdir / f"{vid}_blueprint.png"
+        render_blueprint(brief, bp_path, brand_id=bid, for_critic=True)
+        verdict = critique_blueprint(str(bp_path), brief)
+        if not verdict.get("ok", True):
+            issues = "; ".join(verdict.get("issues") or [])
+            fixes = "; ".join(verdict.get("fixes") or [])
+            tag = "fusion mismatch" if verdict.get("fusion_mismatch") else "blueprint issue"
+            _log(job, f"{vid}: pre-paint {tag}: {issues}" + (f" (fix: {fixes})" if fixes else ""))
+    except Exception as e:  # noqa: BLE001 - preflight critique must never block painting
+        _log(job, f"{vid}: blueprint preflight skipped ({str(e)[:60]})")
 
 
 def _paint_scene_and_place(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, contact: str) -> str:

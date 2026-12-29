@@ -239,12 +239,18 @@ def resolve_text_backend() -> str:
         )
     return be
 
+_GROK_BRIDGE_MODELS = {"grok-build", "grok", "grok-image", "cursor-agent"}
+
+
 def image_profile() -> dict:
     """{"trajectories": [...], "reference": "none" | "art" | "full"} for IMAGE_BACKEND.
     TRAJECTORIES (comma list of layout, bg) and FILL_REFERENCE (none, art, full) in
     the environment override the profile when set to a usable value. Variants
     alternate the trajectories; wins are tallied per brand (trajectory_stats.json)."""
-    base = _IMAGE_PROFILES.get(IMAGE_BACKEND, _DEFAULT_PROFILE)
+    if IMAGE_BACKEND == "qwen" and os.getenv("QWEN_BRIDGE_IMAGE_MODEL", "").strip().lower() in _GROK_BRIDGE_MODELS:
+        base = {"trajectories": ["layout", "bg"], "reference": "art"}
+    else:
+        base = _IMAGE_PROFILES.get(IMAGE_BACKEND, _DEFAULT_PROFILE)
     prof = {"trajectories": list(base["trajectories"]), "reference": base["reference"]}
     if "TRAJECTORIES" in os.environ:
         ways = [t.strip() for t in os.environ["TRAJECTORIES"].split(",") if t.strip() in ("layout", "bg")]
