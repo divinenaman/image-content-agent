@@ -4,6 +4,7 @@ from pathlib import Path
 
 from .. import llm
 from ..models import Asset
+from .facts import look_fields
 
 CLASSIFY_SYSTEM = """You are a brand-asset librarian. For each image output JSON:
 {"items":[{"file": str,
@@ -11,7 +12,7 @@ CLASSIFY_SYSTEM = """You are a brand-asset librarian. For each image output JSON
   "cls": "element"|"reference",
   "colorway": str,
   "name": str, "tags": [str], "colors": [str], "semantic": str, "usage": str,
-  "role_hints": [str], "exact_required": bool, "cells": [{"name": str, "semantic": str, "tags": [str]}],
+  "role_hints": [str], "exact_required": bool, "rendering": str, "outline": str, "brand_mark": bool, "cells": [{"name": str, "semantic": str, "tags": [str]}],
    "extractions": [{"name": str, "role": "logo"|"charm"|"ui"|"bloom"|"photo"|"accent", "bbox": [x,y,w,h] 0..1 fractions, "semantic": str, "tags": [str]}],
    "texts": [{"text": str, "role": "headline"|"sub"|"body"|"cta"|"label"|"other", "bbox": [x,y,w,h] 0..1 fractions}]}]}
 Rules:
@@ -24,6 +25,8 @@ Rules:
 - semantic = meaning words for selection (e.g. "growth", "win", "care", "alert").
 - role_hints from: bg, mask, bloom, charm, logo, ui, footer, accent, pattern, text_safe.
 - usage = one line on HOW to use per the page itself. colors = dominant hexes.
+- rendering = the visual style in a few words (flat vector icon, flat vector illustration, soft 3D render, photo, line art, paper cut, clay, hand drawn). outline = "none", or its weight and colour ("thick navy").
+- brand_mark = true when only the real one will do (logo, wordmark, the brand's mascot or character, a signature icon the brand is known for); false for a generic object any image model could paint (a trophy, a book, a gift).
 - extractions = distinct elements INSIDE a composed/full image worth harvesting as separate reusable assets (logo/wordmark, character, icon/charm, product UI card, decorative shape). bbox must be TIGHT: the element fills at least 70% of the box — no surrounding scene, no generous padding. max 5 per image. EMPTY list for simple standalone elements.
 - texts = EVERY readable text block written in the image, transcribed EXACTLY as written (even stylised/short labels), with a tight bbox. This inventory makes the ref's text replaceable later. EMPTY list only when the image has no text."""
 
@@ -216,4 +219,5 @@ def item_to_asset(item: dict, png: str, asset_id: str) -> Asset:
         exact_required=bool(item.get("exact_required")) or kind in ("logo", "charm", "ui-shot"),
         cls="reference" if item.get("cls") == "reference" else "element",
         colorway=_as_str(item.get("colorway")).lower(),
+        **look_fields(item),
     )

@@ -224,6 +224,8 @@ def sanitize_placements(raw: list, copy: CopyBlock, catalog: list[Asset]) -> tup
             if asset_id in seen_assets:
                 continue  # never stamp the same asset twice in one design
             seen_assets.add(asset_id)
+            if a.kind == "logo":  # layout rules key on the role: the brand's logo is the logo, whatever its story part
+                role = "logo"
         if kind == "shape" and str(style.get("shape") or "").lower() == "chart":
             spec = clean_chart(style.get("chart"))
             if spec is None:

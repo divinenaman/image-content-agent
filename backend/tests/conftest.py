@@ -52,15 +52,47 @@ def _no_real_image_calls(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_fallback_providers(monkeypatch):
-    """The Google and Cloudflare credentials in .env must never be used by a
-    test: text and vision fall back to them when the primary fails, so a test
-    that wants a fallback sets the credentials itself and mocks the calls."""
-    from app import config
+    """The Google, Cloudflare and Qwen bridge credentials (.env, the bridge's
+    key file) must never be used by a test: text and vision fall back to them
+    when the primary fails, so a test that wants a fallback sets the
+    credentials itself and mocks the calls."""
+    from app import config, qwen_bridge
 
     monkeypatch.setattr(config, "GEMINI_KEY", "")
     monkeypatch.setattr(config, "CLOUDFLARE_ACCOUNT_ID", "")
     monkeypatch.setattr(config, "CLOUDFLARE_API_TOKEN", "")
+    monkeypatch.setattr(qwen_bridge, "KEY", "")
+    monkeypatch.setattr(qwen_bridge, "KEY_FILE", qwen_bridge.Path("/nonexistent/qwen-bridge-key"))
 
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "image_routing: tests llm.generate_image/edit_image routing (backends mocked)")
+    config.addinivalue_line("markers", "job_curation: tests the job path's curation call (not stubbed)")
+    config.addinivalue_line("markers", "craft: tests the craft pass itself (not stubbed)")
+
+
+@pytest.fixture(autouse=True)
+def _no_job_curation(request, monkeypatch):
+    """Planner tests script the director's LLM replies one by one; the job
+    path's curation call would take one of them. Tests of curation itself call
+    `job_curation` directly (marked job_curation)."""
+    if request.node.get_closest_marker("job_curation"):
+        yield
+        return
+    from app.brief import fastplan
+
+    monkeypatch.setattr(fastplan, "job_curation", lambda *a, **k: None)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_craft_pass(request, monkeypatch):
+    """Flow tests script or refuse LLM calls; the craft pass before each
+    background-first painting would take one. Its own tests are marked craft."""
+    if request.node.get_closest_marker("craft"):
+        yield
+        return
+    from app import flow
+
+    monkeypatch.setattr(flow, "craft_scene", lambda brief, **k: brief.bg_prompt)
+    yield

@@ -35,7 +35,18 @@ def current_curation() -> dict | None:
 def element_entry(a: Asset) -> dict:
     """One placeable asset as the director sees it."""
     return {"id": a.id, "name": a.name, "kind": a.kind, "semantic": a.semantic, "tags": a.tags[:5],
-            "colors": a.colors[:3], "colorway": a.colorway, "colorway_group": a.colorway_group}
+            "colors": a.colors[:3], "colorway": a.colorway, "colorway_group": a.colorway_group, **asset_facts(a)}
+
+
+def asset_facts(a: Asset) -> dict:
+    """How the asset composites and looks (ingest/facts.py); only the known ones."""
+    out = {"form": a.form, "bg_color": a.bg_color, "rendering": a.rendering, "outline": a.outline}
+    out = {k: v for k, v in out.items() if v}
+    if a.coverage is not None:
+        out["coverage"] = a.coverage
+    if a.brand_mark is not None:
+        out["brand_mark"] = a.brand_mark
+    return out
 
 
 def element_pool(curation: dict, catalog: list[Asset]) -> list[dict]:

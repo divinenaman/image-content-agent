@@ -517,6 +517,76 @@ def _stack(units: list[tuple[Placement, Placement | None]]) -> None:
                         p.rect = [p.rect[0] + dx, p.rect[1], p.rect[2], p.rect[3]]
 
 
+def _holds_text(shape: Placement, t: Placement) -> bool:
+    x, y, w, h = t.rect
+    sx, sy, sw, sh = shape.rect
+    inter = max(0.0, min(x + w, sx + sw) - max(x, sx)) * max(0.0, min(y + h, sy + sh) - max(y, sy))
+    return inter >= 0.6 * max(1e-9, w * h)
+
+
+COPY_APART = 0.08  # copy pieces the plan drew further apart than this (vertically) are separate blocks
+
+
+def copy_column(ps: list[Placement], palette: list[str] | None = None, cta_fill: str = "",
+                apart: bool = False) -> list[Placement]:
+    """Background-first: the copy as designed columns before it is placed on the
+    painting. With `apart` the plan's own grouping is kept: pieces it drew
+    together form one column, a piece it drew apart (a CTA at the bottom) is its
+    own block at its planned height. Without it every copy piece joins ONE
+    column however far apart the plan drew them. In a column the pieces keep
+    the plan's top-down order with the CTA last; each takes the lead's alignment
+    edge and the rhythm gap after its role. A CTA with no pill gets one in the
+    CTA colour. Art, logo and other shapes are untouched. Returns new placements."""
+    out = [p.model_copy(deep=True) for p in ps]
+    texts = [p for p in out if p.kind == "text" and _base(p.role) in COPY_ROLES and (p.content or "").strip()]
+    if not texts:
+        return out
+    pills = [s for s in out if s.kind == "shape" and _is_pill(s)]
+    units: list[tuple[Placement, Placement | None]] = []
+    for t in texts:
+        pill = next((s for s in pills if _holds_text(s, t)), None)
+        if pill is None and _base(t.role) == "cta":
+            x, y, w, h = t.rect
+            fill = cta_fill or ((palette or [""])[0]) or "#111111"
+            pill = Placement(kind="shape", role="cta_pill", rect=[x - PILL_PAD_X, y - PILL_PAD_Y, w + 2 * PILL_PAD_X,
+                                                                   h + 2 * PILL_PAD_Y],
+                             style={"shape": "pill", "fill": fill})
+            out.append(pill)
+        units.append((t, pill))
+    for group in (_planned_blocks(units) if apart else [units]):
+        _column(group)
+    return out
+
+
+def _planned_blocks(units: list) -> list[list]:
+    """The copy as the plan grouped it: top to bottom, a new block after a gap wider than COPY_APART."""
+    blocks: list[list] = []
+    for u in sorted(units, key=lambda u: _unit_rect(u)[1]):
+        if blocks:
+            last = max(_unit_rect(v)[1] + _unit_rect(v)[3] for v in blocks[-1])
+            if _unit_rect(u)[1] - last <= COPY_APART:
+                blocks[-1].append(u)
+                continue
+        blocks.append([u])
+    return blocks
+
+
+def _column(units: list) -> None:
+    """One column: the plan's order with the CTA last, one alignment, rhythm gaps, inside the margins."""
+    units.sort(key=lambda u: (_base(u[0].role) == "cta", _unit_rect(u)[1]))
+    lead = next((u for u in units if _base(u[0].role) == "headline"), units[0])
+    _one_alignment([lead] + [u for u in units if u is not lead])
+    y = max(MARGIN, _unit_rect(units[0])[1])
+    for u in units:
+        _move_unit(u, y - _unit_rect(u)[1])
+        r = _unit_rect(u)
+        y = r[1] + r[3] + GAP * GAP_AFTER.get(_base(u[0].role), 2.0)
+    bottom = max(_unit_rect(u)[1] + _unit_rect(u)[3] for u in units)
+    if bottom > 1 - MARGIN:
+        for u in units:
+            _move_unit(u, (1 - MARGIN) - bottom)
+
+
 def _one_alignment(blk: list) -> None:
     """A copy block reads as one shape: every text takes the lead's alignment
     and its edge (left edge, centre axis or right edge)."""

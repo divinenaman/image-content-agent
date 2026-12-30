@@ -27,6 +27,14 @@ def test_the_planner_writes_a_plan_a_background_prompt_and_a_palette():
     assert "few or none is fine" in fastplan.DESIGN_SYSTEM
 
 
+def test_a_placed_asset_needs_a_job_and_a_painted_place_or_it_stays_out():
+    """A piece the judge later has to move was added without a vision: the planner
+    places art only with its part in the story and the painted thing that holds it."""
+    s = fastplan.DESIGN_SYSTEM
+    assert "a job in the story AND a painted place" in s
+    assert "to decorate, fill space or repeat the brand" in s
+
+
 def test_both_painters_paint_from_the_plans_own_prompt():
     b = planned()
     for p in (fill.bg_prompt(b, None), bgfirst.scene_prompt(b)):
@@ -70,3 +78,15 @@ def test_the_layout_painter_gets_the_plans_scene_not_coordinate_boxes():
     p = fill.bg_prompt(planned())
     assert "A sunlit desk at dawn" in p and "full-bleed" in p and "NO TEXT" in p
     assert "x=" not in p and "copy-safe" not in p and "Backing field" not in p
+
+
+def test_the_brand_logo_is_the_logo_whatever_role_the_planner_named():
+    from app.models import Asset
+
+    cat = [Asset(id="wordmark", name="wordmark", kind="logo", png="x.png"),
+           Asset(id="flame", name="streak flame", kind="single", png="y.png")]
+    raw = [{"kind": "text", "role": "headline", "rect": [0.1, 0.1, 0.5, 0.1], "content": "Hi"},
+           {"kind": "image", "role": "signature", "rect": [0.7, 0.9, 0.2, 0.05], "asset_id": "wordmark"},
+           {"kind": "image", "role": "hero", "rect": [0.5, 0.5, 0.3, 0.3], "asset_id": "flame"}]
+    out, _ = sanitize_placements(raw, CopyBlock(headline="Hi"), cat)
+    assert {p.asset_id: p.role for p in out if p.kind == "image"} == {"wordmark": "logo", "flame": "hero"}

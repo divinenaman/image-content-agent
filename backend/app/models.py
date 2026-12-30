@@ -41,6 +41,15 @@ class Asset(BaseModel):
     role_lock: Literal["user", "auto"] = "auto"
     # references: the image read as a design recipe (brief/style_cards.py); {} when none
     style_card: dict[str, Any] = {}
+    # how the PNG composites, read from its pixels at ingest (ingest/facts.py):
+    #   form = "cutout" (transparent around the subject) | "plain_bg" (one flat colour) | "scene" (busy edges)
+    form: str = ""
+    bg_color: str = ""  # the flat background's hex when form is "plain_bg"
+    coverage: Optional[float] = None  # share of the canvas the subject fills
+    # how it looks, read by the ingest vision call
+    rendering: str = ""  # e.g. "flat vector icon", "soft 3D", "photo", "line art"
+    outline: str = ""  # e.g. "none", "thick navy"
+    brand_mark: Optional[bool] = None  # only the real one will do (logo, mascot, signature icon); None = unknown
     # set on a chat-only upload: usable by that chat's designs, never listed in the library
     chat_id: str = ""
 
@@ -180,6 +189,7 @@ class Brief(BaseModel):
     insight: str = ""  # the human truth the design plays on
     trend: str = ""  # the current visual trend it commits to
     copy_zone: str = ""  # where the painting leaves open space for the copy
+    copy_ground: str = ""  # what in the scene makes that open space (a dusk sky, a plaster wall)
     trajectory: str = "layout"  # "layout" (layout, then paint around) | "bg" (paint, then layout on top)
     image_plan: str = ""  # the director's treatment of the finished image (shown to the user; context for every step)
     design_language: dict[str, str] = {}  # mood, typography, shapes, imagery (the director's design language)
@@ -189,6 +199,7 @@ class Brief(BaseModel):
     bg_prompt: str = ""  # the planner's own prompt for the background painting
     palette: list[str] = []  # the colours this design uses, dominant first
     focal: str = ""  # the single thing the eye lands on first
+    subject_refs: list[str] = []  # product/subject image paths or asset ids rendered into the scene
     violations: list[str] = []
 
 
@@ -217,6 +228,7 @@ class Cohort(BaseModel):
     insight: str = ""  # the human truth the design plays on
     trend: str = ""  # the current visual trend it commits to
     copy_zone: str = ""  # where the painting leaves open space for the copy
+    copy_ground: str = ""  # what in the scene makes that open space (a dusk sky, a plaster wall)
     trajectory: str = "layout"  # "layout" (layout, then paint around) | "bg" (paint, then layout on top)
     image_plan: str = ""  # the director's treatment of the finished image (shown to the user; context for every step)
     design_language: dict[str, str] = {}  # mood, typography, shapes, imagery (the director's design language)
@@ -226,6 +238,7 @@ class Cohort(BaseModel):
     bg_prompt: str = ""  # the planner's own prompt for the background painting
     palette: list[str] = []  # the colours this design uses, dominant first
     focal: str = ""  # the single thing the eye lands on first
+    subject_refs: list[str] = []  # product/subject image paths or asset ids rendered into the scene
     expressiveness: Optional[Expressiveness] = None  # the director's target level for this design
 
 

@@ -8,7 +8,7 @@ from PIL import Image
 from app import llm, store
 from app.brief import fastplan
 from app.compose import bgfirst
-from app.layout import onbg
+from app.layout import onbg, system
 from app.models import Asset, Brief, CopyBlock, Grammar, Placement
 
 
@@ -37,7 +37,8 @@ def test_the_copy_block_moves_onto_the_calm_side_of_the_painting(tmp_path):
     for p in out:
         assert p.rect[0] >= 0.48, (p.role, p.rect)  # all of the copy block is on the calm right half
     head, sub = out[0], out[1]
-    assert abs((sub.rect[1] - head.rect[1]) - (0.24 - 0.1)) < 1e-6  # the block moves as one, spacing kept
+    rhythm = system.GAP * system.GAP_AFTER["headline"]  # the copy is one column: the rhythm gap
+    assert abs((sub.rect[1] - head.rect[1]) - (head.rect[3] + rhythm)) < 1e-6  # the block moves as one
 
 
 def test_art_goes_to_a_calm_spot_away_from_the_copy(tmp_path):
@@ -111,3 +112,62 @@ def test_a_huge_card_around_a_small_icon_is_a_backdrop_and_is_dropped(tmp_path):
               placements=[big, icon, T("headline", [0.6, 0.7, 0.3, 0.1], "Hi")])
     out = onbg.place(busy_left(tmp_path), b)
     assert "hero_card" not in [p.role for p in out] and "icon" in [p.role for p in out]
+
+
+def test_on_cloudflare_the_scene_prompt_never_names_what_it_must_not_paint(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "IMAGE_BACKEND", "cloudflare")
+    b = Brief(job_id="j", use_case="x", copy=CopyBlock(headline="h"), copy_zone="top", bg_story="a quiet harbour at dawn")
+    p = bgfirst.scene_prompt(b, Grammar()).lower()
+    for word in ("logo", "mascot", "sign", "jersey", "watermark", "letter"):
+        assert word not in p, word
+
+
+def test_the_copy_zone_is_a_part_of_the_scene_when_the_planner_names_it():
+    b = Brief(job_id="j", use_case="x", copy=CopyBlock(headline="h"), copy_zone="top",
+              bg_story="a lighthouse on a cliff", copy_ground="a wide, clear dusk sky")
+    p = bgfirst.scene_prompt(b, Grammar())
+    assert "EMPTY area at the top (about 40% of the canvas): a wide, clear dusk sky, plain and even" in p
+
+
+def test_a_capitalised_ground_reads_as_part_of_the_sentence():
+    b = Brief(job_id="j", use_case="x", copy=CopyBlock(headline="h"), copy_zone="top left",
+              bg_story="a party hall", copy_ground="The plain grey floor of the hall.")
+    p = bgfirst.scene_prompt(b, Grammar())
+    assert "at the top left (about 40% of the canvas): the plain grey floor of the hall, plain and even" in p
+
+
+def test_concepts_carry_the_ground_their_copy_sits_on(monkeypatch):
+    flame = Asset(id="flame", name="flame", kind="charm", png="x.png", cls="element")
+    monkeypatch.setattr(store, "query_assets", lambda *a, **k: [flame])
+    monkeypatch.setattr(llm, "chat_text", lambda *a, **k: json.dumps({**DESIGN, "copy_ground": "a plain plaster wall"}))
+    out = fastplan.plan_cohorts_llm("duo", "Christmas post", Grammar(brand="Duo"), n=1, trajectories=["bg"])
+    assert out[0].copy_ground == "a plain plaster wall"
+
+
+def test_the_director_is_asked_for_a_named_look_and_the_copy_ground():
+    system = fastplan.DESIGN_SYSTEM
+    assert '"copy_ground"' in system
+    assert "signature details" in system and "never" in system.lower()
+
+
+def test_on_cloudflare_the_planners_no_text_clauses_are_dropped(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "IMAGE_BACKEND", "cloudflare")
+    b = Brief(job_id="j", use_case="x", copy=CopyBlock(headline="h"), copy_zone="top",
+              bg_prompt="A lighthouse on a cliff at dusk. Clean aesthetic, soft gradients, no photorealism, no text, "
+                        "no letters, no numbers. No text, no letters, no symbols.")
+    p = bgfirst.scene_prompt(b, Grammar())
+    assert "A lighthouse on a cliff at dusk." in p and "soft gradients" in p
+    for word in ("no text", "letters", "numbers", "symbols"):
+        assert word not in p.lower(), word
+
+
+def test_the_planners_ground_is_trusted_over_the_ink_tone():
+    b = Brief(job_id="j", use_case="x", copy=CopyBlock(headline="h"), copy_zone="top",
+              bg_story="confetti", copy_ground="a pale, clean studio wall",
+              placements=[T("headline", [0.1, 0.05, 0.8, 0.15], "Hi")])  # white ink would ask for dark
+    p = bgfirst.scene_prompt(b, Grammar())
+    assert "a pale, clean studio wall" in p and "dark" not in p.lower()

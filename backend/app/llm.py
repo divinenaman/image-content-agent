@@ -21,7 +21,7 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from . import config
+from . import config, qwen_bridge
 from .imutil import ensure_raster
 from .logs import timed
 
@@ -405,6 +405,7 @@ def _has(provider: str) -> bool:
         "gemini": bool(config.GEMINI_KEY),
         "cloudflare": _use_cf(),
         "litellm": bool(config.LITELLM_KEY),
+        "qwen": qwen_bridge.available(),
     }.get(provider, False)
 
 
@@ -420,9 +421,12 @@ def _ask(provider: str, role: str, system: str, user, model: str, json_mode: boo
     """One text or vision question to one provider; raises when it cannot answer."""
     vision = role == "vision"
     if provider == "gemini":
-        return _gemini_ask(system, user, json_mode=json_mode, vision=vision)
+        return _gemini_ask(system, user, json_mode=json_mode, vision=vision, temperature=temperature)
     if provider == "cloudflare":
         return _cf_ask(system, user, json_mode=json_mode, vision=vision)
+    if provider == "qwen":
+        with timed(log, f"{role} call (qwen bridge)"):
+            return qwen_bridge.ask(system, user, json_mode=json_mode)
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
     kwargs = dict(messages=msgs, temperature=temperature, timeout=timeout, max_tokens=8192)
     if json_mode:
@@ -630,7 +634,8 @@ def _cf_ask(system: str, user, size_notes: str = "", json_mode: bool = False, vi
     return _cf_text_call(model, msgs, json_mode=json_mode)
 
 
-def _gemini_text_call(model: str, parts: list[dict], system: str = "", json_mode: bool = False) -> str:
+def _gemini_text_call(model: str, parts: list[dict], system: str = "", json_mode: bool = False,
+                      temperature: float = 0.4) -> str:
     """Gemini generateContent: parts are {"text": str} or {"inline_data": {"mime_type", "data"}}."""
     import base64
     import json as _json
@@ -643,13 +648,15 @@ def _gemini_text_call(model: str, parts: list[dict], system: str = "", json_mode
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
     # thinking models reason before answering: leave room for the answer
-    gc: dict = {"maxOutputTokens": config.NVIDIA_TEXT_MAX_TOKENS, "temperature": 0.4}
+    gc: dict = {"maxOutputTokens": config.NVIDIA_TEXT_MAX_TOKENS, "temperature": temperature}
     if json_mode:
         gc["responseMimeType"] = "application/json"
     body["generationConfig"] = gc
 
     def run():
         r = httpx.post(url, headers=headers, json=body, timeout=240.0)
+        if r.status_code == 429 and _DAILY_QUOTA in r.text:
+            raise GeminiSpent(f"gemini {model} quota spent for today")
         if r.status_code == 429 or r.status_code >= 500:
             raise RuntimeError(f"gemini transient {r.status_code}: {r.text[:140]}")
         if r.status_code != 200:
@@ -664,7 +671,16 @@ def _gemini_text_call(model: str, parts: list[dict], system: str = "", json_mode
     return _retry(run, attempts=3)
 
 
-def _gemini_ask(system: str, user, json_mode: bool = False, vision: bool = False) -> str:
+_DAILY_QUOTA = "exceeded your current quota"
+_GEMINI_SPENT: set[str] = set()  # models whose daily quota ran out in this process
+
+
+class GeminiSpent(RuntimeError):
+    """A Gemini model's daily quota is used up: retrying it today is pointless."""
+
+
+def _gemini_ask(system: str, user, json_mode: bool = False, vision: bool = False,
+                temperature: float = 0.4) -> str:
     parts: list[dict] = []
     if isinstance(user, str):
         parts.append({"text": user})
@@ -680,8 +696,23 @@ def _gemini_ask(system: str, user, json_mode: bool = False, vision: bool = False
                 m = re.match(r"^data:([^;]+);base64,(.+)$", src, re.S)
                 if m:
                     parts.append({"inline_data": {"mime_type": m.group(1), "data": m.group(2)}})
-    model = config.GEMINI_VISION_MODEL if vision else config.GEMINI_TEXT_MODEL
-    return _gemini_text_call(model, parts, system=system, json_mode=json_mode)
+    models = [m for m in (config.GEMINI_VISION_MODELS if vision else config.GEMINI_TEXT_MODELS)
+              if m not in _GEMINI_SPENT]
+    if not models:
+        raise RuntimeError("every gemini text model has spent its quota for today")
+    for i, model in enumerate(models):
+        try:
+            return _gemini_text_call(model, parts, system=system, json_mode=json_mode, temperature=temperature)
+        except GeminiSpent as e:
+            _GEMINI_SPENT.add(model)
+            log.warning("%s", e)
+            if i == len(models) - 1:
+                raise RuntimeError(f"every gemini text model has spent its quota for today ({e})") from e
+        except RuntimeError as e:  # busy or failing: the next model answers this question
+            if i == len(models) - 1:
+                raise
+            log.warning("gemini %s unavailable (%s); trying %s", model, str(e)[:80], models[i + 1])
+    raise RuntimeError("no gemini text model answered")
 
 
 # --- image generation through chat ------------------------------------------
@@ -984,6 +1015,8 @@ def generate_image(
         from . import openai_image
 
         return openai_image.generate(prompt, size=size, refs=safe_refs, quality=quality, background=background)
+    if be == "qwen":
+        return qwen_bridge.generate(prompt, size=size, refs=safe_refs)
     if be == "cloudflare" and _use_cf():
         from . import cf_image
 
@@ -1017,6 +1050,8 @@ def edit_image(
         from . import openai_image
 
         return openai_image.edit(prompt, src, size=size, mask_path=mask_path, quality=quality, background=background)
+    if be == "qwen":
+        return qwen_bridge.edit(prompt, src, size=size)
     if be == "cloudflare" and _use_cf():
         from . import cf_image
 

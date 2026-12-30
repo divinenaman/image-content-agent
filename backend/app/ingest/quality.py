@@ -6,6 +6,7 @@ from PIL import Image
 
 from ..imutil import ensure_raster
 from ..models import Asset, Grammar
+from .facts import with_pixel_facts
 
 
 def verify_quality(path: str | Path) -> dict:
@@ -132,6 +133,7 @@ def detect_mismatches(asset: Asset, grammar: Grammar) -> list[str]:
 
 
 def enrich(asset: Asset, grammar: Grammar) -> Asset:
+    asset = with_pixel_facts(asset)
     asset.colors = asset.colors or dominant_colors(asset.png)
     asset.use_cases = use_cases_for(asset)
     asset.rule_refs = rule_refs_for(asset, grammar)

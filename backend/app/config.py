@@ -82,7 +82,7 @@ LLM_BASE = os.getenv("LLM_BASE", "https://grid.ai.juspay.net").rstrip("/")
 LLM_MODEL = os.getenv("LLM_MODEL", "open-fast")  # text + vision
 IMAGE_MODEL = os.getenv("IMAGE_MODEL", "gemini-3.1-pro")  # via litellm chat (fallback)
 
-# Image backend: "fal" | "cloudflare" | "openai" | "litellm"
+# Image backend: "fal" | "cloudflare" | "openai" | "qwen" | "litellm"
 IMAGE_BACKEND = os.getenv("IMAGE_BACKEND", "fal")
 
 # OpenAI GPT image (IMAGE_BACKEND=openai). gpt-image-2.5-flare is the cheapest.
@@ -95,6 +95,8 @@ OPENAI_IMAGE_MODE = os.getenv("OPENAI_IMAGE_MODE", "direct").strip().lower()
 OPENAI_BATCH_WINDOW_S = float(os.getenv("OPENAI_BATCH_WINDOW_S", "3"))
 OPENAI_BATCH_POLL_S = float(os.getenv("OPENAI_BATCH_POLL_S", "15"))
 OPENAI_BATCH_TIMEOUT_S = float(os.getenv("OPENAI_BATCH_TIMEOUT_S", "86400"))
+
+# qwen: a local bridge, configured in qwen_bridge.py (QWEN_BRIDGE_*)
 
 # fal.ai (queue API) — edit model paints the background from the wireframe
 FAL_KEY = os.getenv("FAL_KEY", "")
@@ -114,6 +116,7 @@ IMAGE_RES = os.getenv("IMAGE_RES", "1k").lower()
 # Seedream (fal) keeps the art reference until it is tested with the full one.
 _IMAGE_PROFILES = {
     "cloudflare": {"trajectories": ["bg"], "reference": "none"},
+    "qwen": {"trajectories": ["bg"], "reference": "none"},
     "openai": {"trajectories": ["layout", "bg"], "reference": "full"},
     "fal": {"trajectories": ["layout", "bg"], "reference": "art"},
 }
@@ -128,6 +131,7 @@ def image_model_label() -> str:
         "fal": FAL_IMAGE_MODEL,
         "cloudflare": CF_IMAGE_MODEL,
         "openai": f"{OPENAI_IMAGE_MODEL} ({OPENAI_IMAGE_MODE})",
+        "qwen": f"{os.getenv('QWEN_BRIDGE_IMAGE_MODEL', 'qwen')} (bridge)",
     }.get(IMAGE_BACKEND, IMAGE_MODEL)
 
 
@@ -201,8 +205,21 @@ NVIDIA_VISION_MODELS = _csv(
     "NVIDIA_VISION_MODELS",
     "nvidia/nemotron-3.5-super-vl-120b-a12b,thinkingmachines/inkling-2-mini,minimaxai/minimax-m3.1-flash",
 )
-GEMINI_TEXT_MODEL = os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite")
-GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
+def gemini_text_models() -> list[str]:
+    """GEMINI_TEXT_MODEL may list several models, comma separated: each has its
+    own daily quota, so a spent one hands over to the next."""
+    return [m.strip() for m in os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite").split(",") if m.strip()]
+
+
+GEMINI_TEXT_MODELS = gemini_text_models() or ["gemini-3.5-flash-lite"]
+GEMINI_TEXT_MODEL = GEMINI_TEXT_MODELS[0]
+def gemini_vision_models() -> list[str]:
+    """GEMINI_VISION_MODEL may list several models, like GEMINI_TEXT_MODEL."""
+    return [m.strip() for m in os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").split(",") if m.strip()]
+
+
+GEMINI_VISION_MODELS = gemini_vision_models() or ["gemini-3.5-flash-lite"]
+GEMINI_VISION_MODEL = GEMINI_VISION_MODELS[0]
 # the chat agent on Gemini (tool calls through the OpenAI-compatible endpoint)
 GEMINI_AGENT_MODEL = os.getenv("GEMINI_AGENT_MODEL", "gemini-3.5-flash-lite")
 # providers tried, in order, after LLM_TEXT_BACKEND when it cannot answer
@@ -222,12 +239,18 @@ def resolve_text_backend() -> str:
         )
     return be
 
+_GROK_BRIDGE_MODELS = {"grok-build", "grok", "grok-image", "cursor-agent"}
+
+
 def image_profile() -> dict:
     """{"trajectories": [...], "reference": "none" | "art" | "full"} for IMAGE_BACKEND.
     TRAJECTORIES (comma list of layout, bg) and FILL_REFERENCE (none, art, full) in
     the environment override the profile when set to a usable value. Variants
     alternate the trajectories; wins are tallied per brand (trajectory_stats.json)."""
-    base = _IMAGE_PROFILES.get(IMAGE_BACKEND, _DEFAULT_PROFILE)
+    if IMAGE_BACKEND == "qwen" and os.getenv("QWEN_BRIDGE_IMAGE_MODEL", "").strip().lower() in _GROK_BRIDGE_MODELS:
+        base = {"trajectories": ["layout", "bg"], "reference": "art"}
+    else:
+        base = _IMAGE_PROFILES.get(IMAGE_BACKEND, _DEFAULT_PROFILE)
     prof = {"trajectories": list(base["trajectories"]), "reference": base["reference"]}
     if "TRAJECTORIES" in os.environ:
         ways = [t.strip() for t in os.environ["TRAJECTORIES"].split(",") if t.strip() in ("layout", "bg")]
@@ -247,6 +270,9 @@ def image_profile() -> dict:
 MAX_ASSET_REFS = int(os.getenv("MAX_ASSET_REFS", "2"))
 ASSETS_PER_COMPOSITION = int(os.getenv("ASSETS_PER_COMPOSITION", "4"))  # fixed asset count per design
 MAX_JUDGE_ROUNDS = int(os.getenv("MAX_JUDGE_ROUNDS", "2"))
+# background-first layout review: "rubric" (yes/no checks, the model picks fixes from a menu)
+# or "holistic" (one judge answer with free x/y fixes, layout/refine.py)
+LAYOUT_JUDGE = os.getenv("LAYOUT_JUDGE", "rubric")
 IMAGE_QUALITY = os.getenv("IMAGE_QUALITY", "low")
 VARIANTS = 4
 BRAND_FONT = os.getenv("BRAND_FONT", "Figtree")

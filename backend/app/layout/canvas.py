@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from .. import store
+from .. import brand_colors, store
 from ..fidelity.typo import as_int, as_line_gap, as_weight, fit_asset_box, fit_text_block, load_font, resolve_font_path
 from . import charts, typeset
 from ..models import Brief, Placement
@@ -88,6 +88,38 @@ def _draw_rect(im: Image.Image, x: float, y: float, w: float, h: float, fill, st
         d.rectangle([x, y, x + w, y + h], fill=fill, outline=stroke, width=2 if stroke else 0)
 
 
+def _draw_arrow(im: Image.Image, p: Placement, W: int, H: int, fill, silhouette: bool = False) -> None:
+    """Draw a leader line / pointer arrow from style['from'] to style['to'] (normalized 0..1)."""
+    import math
+
+    st = p.style or {}
+    f = st.get("from") or [p.rect[0], p.rect[1] + p.rect[3] / 2]
+    t = st.get("to") or [p.rect[0] + p.rect[2], p.rect[1] + p.rect[3] / 2]
+    x1, y1 = float(f[0]) * W, float(f[1]) * H
+    x2, y2 = float(t[0]) * W, float(t[1]) * H
+    rgb = brand_colors._rgb(str(st.get("color") or "")) if not silhouette else None
+    color = (0, 0, 0, 255) if silhouette else ((rgb[0], rgb[1], rgb[2], 255) if rgb else fill)
+    lw = max(2, int(round(float(st.get("width") or 3))))
+    head = str(st.get("head") or "arrow").lower()
+    d = ImageDraw.Draw(im)
+    if st.get("elbow"):
+        mx = x1 + (x2 - x1) * 0.45
+        d.line([(x1, y1), (mx, y1), (x2, y2)], fill=color, width=lw)
+        dx, dy = x2 - mx, y2 - y1
+    else:
+        d.line([(x1, y1), (x2, y2)], fill=color, width=lw)
+        dx, dy = x2 - x1, y2 - y1
+    if head == "dot":
+        r = lw * 1.8
+        d.ellipse([x2 - r, y2 - r, x2 + r, y2 + r], fill=color)
+    elif head == "arrow":
+        ang = math.atan2(dy, dx)
+        hl = max(10, lw * 3.5)
+        a1, a2 = ang + math.radians(150), ang - math.radians(150)
+        d.polygon([(x2, y2), (x2 + hl * math.cos(a1), y2 + hl * math.sin(a1)),
+                   (x2 + hl * math.cos(a2), y2 + hl * math.sin(a2))], fill=color)
+
+
 def _draw_shape(im: Image.Image, p: Placement, W: int, H: int, fill, stroke=None, width=0, silhouette=False):
     x, y, w, h = _rect_px(p.rect, W, H)
     st = p.style or {}
@@ -95,6 +127,9 @@ def _draw_shape(im: Image.Image, p: Placement, W: int, H: int, fill, stroke=None
     if shape == "chart":  # infographic data, drawn from exact numbers
         if st.get("chart"):
             charts.draw_chart(im, st["chart"], (x, y, w, h), silhouette=silhouette)
+        return
+    if shape == "arrow":
+        _draw_arrow(im, p, W, H, fill, silhouette=silhouette)
         return
     rot = float(st.get("rotation") or 0)
 

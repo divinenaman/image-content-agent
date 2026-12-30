@@ -10,12 +10,18 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from types import SimpleNamespace
 
+from PIL import Image, ImageDraw
+
 from . import config, llm, store
 from .brief.contact import build_contact_sheet
+from .brief.craft import craft_scene
 from .brief.fastplan import plan_cohorts_llm
 from .compose.fill import fill_background
 from .fidelity.manifest import build_manifest
-from .layout.canvas import render_composite, render_layout
+from .layout import grounding, onbg
+from .layout.blueprint import critique_blueprint, render_blueprint
+from .layout.canvas import _brief_size, _field_fill, _rect_px, render_composite, render_layout
+from .layout.rubric_fix import rubric_review
 from .ingest.pipeline import run_ingest
 from .models import Brief, Cohort, EditDraft, Job, TrailItem, Variant
 
@@ -84,11 +90,13 @@ def _cohort_to_brief(job: Job, c: Cohort) -> Brief:
         insight=c.insight,
         trend=c.trend,
         copy_zone=c.copy_zone,
+        copy_ground=c.copy_ground,
         trajectory=c.trajectory,
         image_plan=c.image_plan,
         bg_prompt=c.bg_prompt,
         palette=c.palette,
         focal=c.focal,
+        subject_refs=c.subject_refs,
         design_language=c.design_language,
         composition=c.composition,
         palette_roles=c.palette_roles,
@@ -323,7 +331,7 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         except OSError as e:
             _log(job, f"{vid}: stage note skipped ({e})")
 
-    ctx = SimpleNamespace(job=job, bid=bid, jdir=jdir, grammar=grammar, stage=_stage)
+    ctx = SimpleNamespace(job=job, bid=bid, jdir=jdir, grammar=grammar, stage=_stage, paint_gaps={})
     review_flags: dict[str, dict] = {}  # per variant: the review's painting flags, for the pick
 
     def run_variant(i: int, cohort: Cohort) -> Variant:
@@ -365,6 +373,9 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
         bg = jdir / f"{vid}_bg.png"
         painted = False
         if brief.trajectory == "bg":
+            _preflight_blueprint(job, vid, brief, jdir, bid)
+            _stage(vid, "art director writing the painter's brief")
+            brief.bg_prompt = craft_scene(brief, design_voice=getattr(ctx.grammar, "design_voice", None))
             try:
                 _paint_scene_and_place(ctx, vid, variant, brief, bg, str(contact))
                 painted = True
@@ -389,6 +400,8 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
             _log(job, f"{vid}: layout system skipped ({str(e)[:60]})")
 
         # ── WIREFRAME: the pieces, positioned on a plain canvas ──
+        if not painted:
+            _preflight_blueprint(job, vid, brief, jdir, bid)
         proof = jdir / f"{vid}_layout.png"
         _log(job, f"{vid}: wireframe — {len(brief.placements)} pieces on the blank canvas")
         render_layout(brief, proof, brand_id=bid, mode="proof")
@@ -426,21 +439,13 @@ def run_job(job_id: str, brand_id: str | None = None, ratio: str | None = None) 
             if ghosted and config.image_profile()["reference"] == "full":
                 ghosted = _refill_without_copy(job, vid, variant, brief, bg, bid, jdir, capture_fill_request, ghosted)
             _settle_copy(job, vid, str(bg), brief)
+            for note in grounding.ground_callouts(str(bg), brief):
+                _log(job, f"{vid}: {note}")
         except _AlreadyPainted:
             pass  # background-first: the scene is already on disk
         except Exception as e:
             variant.fill_error = str(e)[:500]
-            _log(job, f"{vid}: fill failed ({str(e)[:80]}) — flat field fallback")
-            from .layout.canvas import _brief_size, _field_fill, _rect_px
-            from PIL import Image, ImageDraw
-
-            W, H = _brief_size(brief)
-            im = Image.new("RGB", (W, H), (255, 255, 255))
-            d = ImageDraw.Draw(im)
-            for f in brief.bg_fields or []:
-                x, y, w, h = _rect_px(f.rect, W, H)
-                d.rectangle([x, y, x + w, y + h], fill=_field_fill(f))
-            im.save(bg)
+            _flat_field_fallback(job, vid, brief, bg, e)
 
         # ── the logo in the colourway that reads on the painting (a brand rule),
         #    then the readability pass (ink, colourway, small moves, outlines) ──
@@ -608,18 +613,69 @@ def run_full(brand_id: str, use_case: str, ratio: str = "1:1", folder: str = "")
     return run_job(job.id, brand_id, ratio)
 
 
+def _flat_field_fallback(job: Job, vid: str, brief: Brief, bg: Path, err: Exception) -> None:
+    """Every painter failed. A plan with colour fields ships them as a flat
+    fill; with none there is nothing to ship but a blank canvas, so the
+    variant fails with the painter's error."""
+    if not brief.bg_fields:
+        _log(job, f"{vid}: fill failed ({str(err)[:80]}) — no colour fields to fall back on")
+        raise RuntimeError(f"no painting: every painter failed ({str(err)[:200]})") from err
+    _log(job, f"{vid}: fill failed ({str(err)[:80]}) — flat field fallback")
+    W, H = _brief_size(brief)
+    im = Image.new("RGB", (W, H), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    for f in brief.bg_fields:
+        x, y, w, h = _rect_px(f.rect, W, H)
+        d.rectangle([x, y, x + w, y + h], fill=_field_fill(f))
+    im.save(bg)
+
+
+def _preflight_blueprint(job: Job, vid: str, brief: Brief, jdir: Path, bid: str) -> None:
+    """Render and critique the spatial blueprint before expensive image painting."""
+    try:
+        bp_path = jdir / f"{vid}_blueprint.png"
+        render_blueprint(brief, bp_path, brand_id=bid, for_critic=True)
+        verdict = critique_blueprint(str(bp_path), brief)
+        if not verdict.get("ok", True):
+            issues = "; ".join(verdict.get("issues") or [])
+            fixes = "; ".join(verdict.get("fixes") or [])
+            tag = "fusion mismatch" if verdict.get("fusion_mismatch") else "blueprint issue"
+            _log(job, f"{vid}: pre-paint {tag}: {issues}" + (f" (fix: {fixes})" if fixes else ""))
+    except Exception as e:  # noqa: BLE001 - preflight critique must never block painting
+        _log(job, f"{vid}: blueprint preflight skipped ({str(e)[:60]})")
+
+
+def _resolve_subject_refs(brand_id: str, refs: list[str] | None) -> list[str]:
+    """Resolve product/subject references (file paths or catalog asset IDs) to existing raster paths."""
+    out: list[str] = []
+    for r in refs or []:
+        if not r:
+            continue
+        p = Path(r)
+        if p.exists():
+            out.append(str(p))
+            continue
+        if brand_id:
+            a = store.get_asset(brand_id, r)
+            ap = getattr(a, "png", None) or getattr(a, "path", None) if a else None
+            if ap and Path(ap).exists():
+                out.append(str(ap))
+    return out
+
+
 def _paint_scene_and_place(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, contact: str) -> str:
-    """Background-first: paint the strategy-led scene with no reference (clean
-    by construction), then set the layout on it (vision art director, or the
+    """Background-first: paint the strategy-led scene (with optional product subject
+    references), then set the layout on it (vision art director, or the
     calm-area search). Raises when the painting fails; returns how it was placed."""
     from .compose.bgfirst import scene_prompt
     from .compose.fill import _size_str
-    from .layout import onbg
+    from .layout import grounding, onbg
 
     prompt = scene_prompt(brief, ctx.grammar, brand_id=ctx.bid)
+    subject_paths = _resolve_subject_refs(ctx.bid, brief.subject_refs)
     ctx.stage(vid, "painting the scene")
-    Path(bg).write_bytes(llm.generate_image(prompt, size=_size_str(brief.ratio)))
-    variant.fill_prompt, variant.ref_image = prompt, ""
+    Path(bg).write_bytes(llm.generate_image(prompt, ref_paths=subject_paths or None, size=_size_str(brief.ratio)))
+    variant.fill_prompt, variant.ref_image = prompt, (subject_paths[0] if subject_paths else "")
     variant.fill_model = config.image_model_label()
     ctx.stage(vid, "art director placing the design on the painting")
     placed, how = None, "calm-area search"
@@ -629,6 +685,8 @@ def _paint_scene_and_place(ctx, vid: str, variant: Variant, brief: Brief, bg: Pa
     except Exception as e:  # the calm-area search still places it
         _log(ctx.job, f"{vid}: vision layout skipped ({str(e)[:60]})")
     brief.placements = placed or onbg.place(str(bg), brief)
+    for note in grounding.ground_callouts(str(bg), brief):
+        _log(ctx.job, f"{vid}: {note}")
     _log(ctx.job, f"{vid}: background-first — scene painted ({brief.trend or 'no trend'}), layout set on it by the {how}")
     return how
 
@@ -723,23 +781,39 @@ def _review(ctx, vid: str, bg: str, brief: Brief, contact: str, rounds: int | No
     """The vision review (placement + readability); its painting flags."""
     from .layout.refine import refine
 
+    draw = lambda b, br, out: render_composite(b, br, out, brand_id=ctx.bid)  # noqa: E731
     try:
-        notes = refine(
-            bg, brief, store.load_catalog(ctx.bid), ctx.jdir, vid, brief.trajectory or "layout",
-            render=lambda b, br, out: render_composite(b, br, out, brand_id=ctx.bid),
-            sheet=contact, rounds=rounds,
-        )
+        if brief.trajectory == "bg" and config.LAYOUT_JUDGE == "rubric":
+            notes = rubric_review(bg, brief, store.load_catalog(ctx.bid), ctx.jdir, vid, render=draw, rounds=rounds)
+        else:
+            notes = refine(
+                bg, brief, store.load_catalog(ctx.bid), ctx.jdir, vid, brief.trajectory or "layout",
+                render=draw, sheet=contact, rounds=rounds,
+            )
     except Exception as e:  # the placement as it stands is still usable
         _log(ctx.job, f"{vid}: placement review skipped ({str(e)[:60]})")
         return {}
     for n in notes:
         _log(ctx.job, f"{vid}: {n}")
+    gaps = getattr(ctx, "paint_gaps", None)
+    if isinstance(gaps, dict):  # what the painting missed of the plan, for a repaint
+        gaps[vid] = list(getattr(notes, "paint_gaps", []) or [])
     return dict(getattr(notes, "flags", {}) or {})
+
+
+REPAINT_REASONS = {"lettering": "lettering", "artefacts": "artefacts", "shows_scene": "the painting missing the plan"}
 
 
 def _repaint_reason(flags: dict | None) -> str:
     """Why a reviewed painting must be painted again ("" when it is clean)."""
-    return ", ".join(k for k in ("lettering", "artefacts") if (flags or {}).get(k))
+    return ", ".join(label for k, label in REPAINT_REASONS.items() if (flags or {}).get(k))
+
+
+def _with_plan_gaps(bg_prompt: str, gaps: list[str]) -> str:
+    """The painter's prompt plus what the first painting missed of the plan."""
+    if not gaps:
+        return bg_prompt
+    return f"{bg_prompt.rstrip()} Paint it exactly as planned; the last painting missed this: {' '.join(gaps)}"
 
 
 def _repaint_clean(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, contact: str, reason: str) -> dict:
@@ -749,7 +823,15 @@ def _repaint_clean(ctx, vid: str, variant: Variant, brief: Brief, bg: Path, cont
     _log(ctx.job, f"{vid}: repaint — the review found {reason} in the painting; "
                   "painting a clean scene background-first, no reference")
     ctx.stage(vid, "repainting a clean scene")
-    _paint_scene_and_place(ctx, vid, variant, brief, bg, contact)
+    gaps = (getattr(ctx, "paint_gaps", None) or {}).get(vid) or []
+    if gaps:
+        _log(ctx.job, f"{vid}: repaint told what it missed: {' | '.join(gaps)[:200]}")
+    planned = brief.bg_prompt
+    brief.bg_prompt = _with_plan_gaps(planned, gaps)
+    try:
+        _paint_scene_and_place(ctx, vid, variant, brief, bg, contact)
+    finally:
+        brief.bg_prompt = planned
     brief.trajectory = variant.trajectory = "bg"
     variant.fill_error = ""
     try:

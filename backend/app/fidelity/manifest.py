@@ -107,20 +107,25 @@ def build_manifest(brand_id: str, job_id: str, variant_id: str, bg_path: str, br
                                     style={"chart": st.get("chart"), "fit": "fill", "placed_by": "layout"}))
             continue
         if p.kind == "shape":
+            shape_style = {
+                "shape": str(st.get("shape") or "rect"),
+                "fill": st.get("fill", "#0b1a3a"),
+                "stroke": st.get("stroke", ""),
+                "strokeWidth": as_int(st.get("strokeWidth"), 0),
+                "radius": float(st.get("radius") or 0),
+                "rotation": float(st.get("rotation") or 0),
+                "placed_by": "layout",
+            }
+            if shape_style["shape"] == "arrow":
+                for k in ("from", "to", "head", "width", "elbow", "color", "anchor_target"):
+                    if k in st:
+                        shape_style[k] = st[k]
             layers.append(
                 Layer(
                     type="shape",
                     role=p.role,
                     bbox=bbox,
-                    style={
-                        "shape": str(st.get("shape") or "rect"),
-                        "fill": st.get("fill", "#0b1a3a"),
-                        "stroke": st.get("stroke", ""),
-                        "strokeWidth": as_int(st.get("strokeWidth"), 0),
-                        "radius": float(st.get("radius") or 0),
-                        "rotation": float(st.get("rotation") or 0),
-                        "placed_by": "layout",
-                    },
+                    style=shape_style,
                     locked=False,
                 )
             )

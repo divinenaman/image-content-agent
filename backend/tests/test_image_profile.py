@@ -30,6 +30,12 @@ def test_fal_does_both_ways_with_an_art_reference(clean_env):
     assert config.image_profile() == {"trajectories": ["layout", "bg"], "reference": "art"}
 
 
+def test_grok_on_bridge_uses_layout_first_with_art_reference(clean_env):
+    clean_env.setattr(config, "IMAGE_BACKEND", "qwen")
+    clean_env.setenv("QWEN_BRIDGE_IMAGE_MODEL", "grok-build")
+    assert config.image_profile() == {"trajectories": ["layout", "bg"], "reference": "art"}
+
+
 def test_explicit_env_settings_override_the_profile(clean_env):
     clean_env.setattr(config, "IMAGE_BACKEND", "cloudflare")
     clean_env.setenv("TRAJECTORIES", "layout")
