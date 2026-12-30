@@ -27,6 +27,24 @@ const EXAMPLES = [
   },
 ];
 
+const PRODUCT_EXAMPLE = {
+  id: "lays",
+  layoutBg: "dark",
+  title: "“Lay's Classic — Full Nutrient Guide”",
+  note: "4:5 product breakdown · subject_refs + vision-grounded callout arrows",
+  badge: "subject_refs paint · vision grounds targets · code draws elbow arrows",
+  reference: "/workflow/examples/lays-reference.jpg",
+  referenceNote: "Front-facing Lay's Classic studio packshot passed via subject_refs so the bag, logo, and foil sheen stay faithful.",
+  prompt:
+    "Commercial dark-mode studio food photograph on a clean matte obsidian charcoal (#0E1014) background. Place the exact classic bright yellow Lay's Classic potato chips foil bag from the reference image in the lower-right third, slightly angled with three golden salted potato chips resting at its base. Keep the top strip and left half clean matte charcoal for typography and callout lines…",
+  stages: [
+    { key: "reference", title: "01 · Product ref", detail: "Studio packshot passed via subject_refs to preserve the real bag and branding.", img: "/workflow/examples/lays-reference.jpg" },
+    { key: "layout", title: "02 · Grounded layout", detail: "Nutrient copy, summary pill, and elbow arrows snapped by vision to bag & chips.", checkerboard: true, img: "/workflow/examples/lays-layout.png" },
+    { key: "background", title: "03 · Paint", detail: "Text-free studio scene painted around the negative space from subject_refs.", img: "/workflow/examples/lays-background.jpg" },
+    { key: "final", title: "04 · Composite + review", detail: "Code composites live text, pill, and crisp vector arrows onto the scene.", img: "/workflow/examples/lays-final.jpg" },
+  ],
+};
+
 const STAGES = [
   { key: "kit", title: "01 · Brand kit", detail: "Logo in two colourways, palette (Headspace Orange #F47D31), type and logo rules." },
   { key: "layout", title: "02 · Layout", detail: "Exact copy and the real logo placed on a transparent canvas.", checkerboard: true },
@@ -131,6 +149,61 @@ export default function WorkflowPage() {
             </div>
           </article>
         ))}
+      </section>
+
+      <section className="workflow-technical">
+        <div className="workflow-section-heading">
+          <div>
+            <div className="workflow-kicker">PRODUCT SPEC + NUTRITION GUIDE · LAY'S CLASSIC</div>
+            <h2>Real product in. Grounded callouts out.</h2>
+          </div>
+          <p>
+            Pass a product packshot via <code>subject_refs</code> and declare callout targets.
+            The image model stages the product in clean negative space, vision locates each part
+            on the painted scene, and code draws editable elbow arrows and nutrition copy.
+          </p>
+        </div>
+
+        <article className="workflow-example">
+          <div className="workflow-example-heading">
+            <div>
+              <h3>{PRODUCT_EXAMPLE.title}</h3>
+              <p>{PRODUCT_EXAMPLE.note}</p>
+            </div>
+            <span className="workflow-model-badge">{PRODUCT_EXAMPLE.badge}</span>
+          </div>
+          <figure className="workflow-reference">
+            <img src={PRODUCT_EXAMPLE.reference} alt={`Product reference for ${PRODUCT_EXAMPLE.title}`} loading="lazy" />
+            <figcaption>
+              <b>Product reference (subject_refs)</b>
+              <span>{PRODUCT_EXAMPLE.referenceNote}</span>
+            </figcaption>
+          </figure>
+          <div className="workflow-stage-grid">
+            {PRODUCT_EXAMPLE.stages.map((stage) => (
+              <figure className="workflow-stage" key={stage.key}>
+                <div className={`workflow-stage-image${stage.checkerboard ? ` checkerboard ${PRODUCT_EXAMPLE.layoutBg}` : ""}`}>
+                  <img src={stage.img} alt={`Lay's Classic — ${stage.title}`} loading="lazy" />
+                </div>
+                <figcaption>
+                  <b>{stage.title}</b>
+                  <span>{stage.detail}</span>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+          <div className="workflow-layer-strip">
+            <div>
+              <b>Painter brief, from the plan</b>
+              <span className="workflow-prompt">“{PRODUCT_EXAMPLE.prompt}”</span>
+            </div>
+            <div className="workflow-layer-tags" aria-label="Editable layer types">
+              {["Background", "Text", "Arrow callout", "Pill"].map((layer) => (
+                <span key={layer}>{layer}</span>
+              ))}
+            </div>
+          </div>
+        </article>
       </section>
 
       <section className="workflow-details">
